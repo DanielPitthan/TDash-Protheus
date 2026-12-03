@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>TDash Protheus — APIs TLPP do app TDash</title>
-<meta name="description" content="Programas TLPP/AdvPL abertos que publicam os indicadores do TOTVS Protheus para o app TDash. Baixe, compile no seu RPO e customize as regras.">
+<meta name="description" content="Dashboards do TOTVS Protheus no celular, com insights por IA que roda no próprio aparelho. Programas TLPP abertos: baixe, compile no seu RPO e customize as regras.">
 <meta property="og:title" content="TDash Protheus — APIs TLPP do app TDash">
-<meta property="og:description" content="Dashboards do Protheus no celular. Os programas TLPP são abertos: baixe, compile e customize.">
+<meta property="og:description" content="Dashboards do Protheus no celular, com IA local: os dados não saem da empresa. Programas TLPP abertos: baixe, compile e customize.">
 <meta property="og:image" content="https://danielpitthan.github.io/TDash-Protheus/assets/img/dash-light.webp">
 <meta name="theme-color" content="#0f739c">
 <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
@@ -15,6 +15,8 @@
 <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&family=Roboto+Mono:wght@400;500&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="assets/site.css">
 <script src="assets/site.js"></script>
+<!-- Contagem de visitas sem cookies e sem dados pessoais (GoatCounter); lê utm_* dos links da campanha -->
+<script data-goatcounter="https://pitthan.goatcounter.com/count" async src="//gc.zgo.at/count.js"></script>
 </head>
 <body>
 
@@ -40,23 +42,53 @@
   <section class="hero">
     <div class="wrap">
       <div>
-        <span class="eyebrow">Código aberto · TLPP · Protheus 12.1.2410+</span>
+        <span class="eyebrow">Código aberto · IA no celular · Protheus 12.1.2410+</span>
         <h1>Os indicadores do seu Protheus, <em>calculados por você</em>.</h1>
         <p class="lead">O <b>TDash</b> mostra no celular os números de gestão do TOTVS Protheus: financeiro, vendas, compras,
           estoque, produção, fiscal, contabilidade e RH. Quem calcula esses números são as <b>APIs TLPP deste projeto</b>,
-          compiladas no RPO da sua empresa. O código é aberto: leia, confira e ajuste cada regra.</p>
+          compiladas no RPO da sua empresa. O código é aberto: leia, confira e ajuste cada regra. E os <b>insights por IA</b>
+          rodam no próprio celular: nenhum número sai da empresa.</p>
         <div class="btns">
           <a class="btn btn-primary" href="https://github.com/DanielPitthan/TDash-Protheus/archive/refs/heads/main.zip">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v12m0 0-5-5m5 5 5-5M4 19h16"/></svg>
             Baixar os programas (.zip)</a>
           <a class="btn btn-ghost" href="tecnico.html#instalacao">Como instalar</a>
-          <a class="btn btn-ghost" href="https://play.google.com/store/apps/details?id=br.com.tdash.app">App na Google Play</a>
+          <a class="btn btn-ghost" href="https://play.google.com/store/apps/details?id=br.com.tdash.app&amp;referrer=utm_source%3Dsite%26utm_medium%3Dindex%26utm_campaign%3Dsite">App na Google Play</a>
         </div>
       </div>
       <div class="hero-phones" aria-hidden="true">
         <div class="phone"><img data-shot="home" alt="" width="540" height="1080"></div>
         <div class="phone"><img data-shot="dash" alt="" width="540" height="1080"></div>
       </div>
+    </div>
+  </section>
+
+  <section class="alt" id="ia">
+    <div class="wrap">
+      <div class="section-head">
+        <h2>IA que analisa os seus números sem tirar os dados da empresa</h2>
+        <p>O TDash traz um modelo de IA que roda no próprio celular. Ele lê os números do painel que está na tela e devolve
+          até três insights e gráficos por módulo, sem mandar nada para servidor nenhum, nem para a Az Sistemas.</p>
+      </div>
+      <div class="grid g3">
+        <div class="card">
+          <h3>Roda no aparelho</h3>
+          <p>A análise acontece no processador do celular. Os dados do Protheus não vão para nuvem, API de IA ou terceiros:
+            é a mesma regra do resto do app.</p>
+        </div>
+        <div class="card">
+          <h3>Grátis e opcional</h3>
+          <p>Vem desligada. Em <i>Configurações › Insights por IA</i>, o app avalia o aparelho e baixa o modelo (cerca de
+            1,7 GB, de preferência no Wi-Fi). Depois disso, a análise não depende de internet nem tem custo por uso.</p>
+        </div>
+        <div class="card">
+          <h3>Insights que dá para levar à reunião</h3>
+          <p>Pontos de atenção em destaque, gráficos gerados na hora e a opção de salvar ou compartilhar o resultado com
+            quem você escolher.</p>
+        </div>
+      </div>
+      <p class="note" style="margin-top:14px">Precisa de celular Android com processador ARM de 64 bits e cerca de 6 GB de memória. Detalhes na
+        <a href="politica-de-privacidade.html">política de privacidade</a>.</p>
     </div>
   </section>
 
