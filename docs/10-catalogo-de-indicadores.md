@@ -395,7 +395,8 @@ padrão de visão gerencial do Protheus (ver `status/tdash-onda5.md`).
 
 ## Livros Fiscais — `FIS`
 
-Tabelas: SF3 (livro por nota), SFT (livro por item); na centralização também SD1 (ISS retido), F2D e F2B (CBS e IBS).
+Tabelas: SF3 (livro por nota), SFT (livro por item); na centralização também SD1 (ISS retido), F2D e F2E (CBS, IBS e
+Imposto Seletivo); na conferência com a calculadora, SD2, SB1 e CJ3.
 
 Notas canceladas (`F3_DTCANC` / `FT_DTCANC` preenchido) ficam fora de todos os totais, menos `fis.cancelled`.
 Entradas: CFOP iniciando com 1, 2 ou 3. Saídas: CFOP iniciando com 5, 6 ou 7. O período é a data de
@@ -429,27 +430,47 @@ Uma linha de centralização por mês junta todos os tributos da filial (`tdash.
 | PIS / COFINS | `FT_VALPIS` / `FT_VALCOF` das saídas | o mesmo das entradas com `FT_CSTPIS` / `FT_CSTCOF` entre 50 e 66 | SFT |
 | ISS próprio | `F3_VALICM` das notas de serviço de saída | — | SF3 (`F3_TIPO = 'S'`) |
 | ISS retido | `D1_VALISS` das notas de entrada que têm `FT_RECISS = '1'` no livro | — | SD1 + SFT |
-| CBS / IBS | F2D das saídas (SD2, por `D2_EMISSAO`) | F2D das entradas (SD1, por `D1_DTDIGIT`) | F2D + F2B (`F2B_TRIB` CBS% / IBS%) |
+| CBS / IBS / IS | `F2D_VALOR` das saídas (SD2, por `D2_EMISSAO`) | `F2D_VALOR` das entradas (SD1, por `D1_DTDIGIT`) | F2D + F2E (`F2E_IDTRIB`: 000062 CBS, 000060 e 000061 IBS UF e municipal, 000063 IS) |
 
 - Saldo = débito − crédito; positivo "A recolher", negativo "Credor". Visão gerencial: não usa o saldo credor do
   mês anterior nem os ajustes da apuração (CDH).
-- **CBS e IBS ficam fora do total** ("(fora do total)"): em 2026 são compensados no PIS e na COFINS.
+- **CBS, IBS e IS fora do total até dez/2026** ("(fora do total)"): em 2026 a CBS (0,9%) e o IBS (0,1%) são só
+  destacados e compensados no PIS e na COFINS. **A partir de jan/2027** (PIS e COFINS extintos, CBS cheia,
+  Imposto Seletivo) entram no total; período que cruza a virada mostra "(no total a partir de jan/2027)".
+- O tributo é reconhecido pelo id TOTVS (`F2E_IDTRIB`), não pela sigla: a sigla `CBS%`/`IBS%` também pega crédito
+  presumido, monofásico e tributação regular (000064 a 000070) e somava em dobro (revisão de 2026-12-20).
 - O ISS retido vem do item da nota (`D1_VALISS`) porque o livro grava o ISS retido zerado (diagnóstico de
   2026-10-27). O contas a pagar (`E2_ISS`) dá um valor menor no mesmo período; a escolha pelo `D1_VALISS` foi
   aprovada e pode ser revista.
 
 | id | Tipo | Cálculo | TTL | Sentido |
 |---|---|---|---|---|
-| `fis.ledger` | list | Centralização. `scope=branch` (padrão): um tributo por linha com débito, crédito, saldo e situação, e a linha `total` (sem CBS e IBS). `scope=all`: saldo de cada tributo por filial liberada ao usuário (`FWLoadSM0` com `SM0_USEROK`, mesma empresa do app), coluna `b_<filial>`, e a soma. Uma página só | tat | = |
-| `fis.ledger_debit` / `fis.ledger_credit` / `fis.ledger_balance` | kpi | Débitos, créditos e saldo da centralização, sem CBS e IBS | tat | = |
-| `fis.tax_burden` | kpi | Carga tributária: (ICMS + IPI + PIS + COFINS + ISS próprio) das saídas ÷ `F3_VALCONT` das saídas × 100 | tat | ↓ |
+| `fis.ledger` | list | Centralização. `scope=branch` (padrão): um tributo por linha com débito, crédito, saldo e situação, e a linha `total` (CBS, IBS e IS só a partir de jan/2027). `scope=all`: saldo de cada tributo por filial liberada ao usuário (`FWLoadSM0` com `SM0_USEROK`, mesma empresa do app), coluna `b_<filial>`, e a soma. Uma página só | tat | = |
+| `fis.ledger_debit` / `fis.ledger_credit` / `fis.ledger_balance` | kpi | Débitos, créditos e saldo da centralização; CBS, IBS e IS só nos meses a partir de jan/2027 | tat | = |
+| `fis.tax_burden` | kpi | Carga tributária: (ICMS + IPI + PIS + COFINS + ISS próprio, mais CBS + IBS + IS a partir de jan/2027) das saídas ÷ `F3_VALCONT` das saídas × 100 | tat | ↓ |
 | `fis.ledger_trend` | series | Débitos e créditos da centralização por mês (séries `debit` e `credit`) | tat | = |
 | `fis.top_parties` | breakdown | Clientes e fornecedores pela soma de `FT_VALICM + FT_VALIPI + FT_VALPIS + FT_VALCOF + FT_ICMSRET` (o `FT_VALICM` das notas de serviço é o ISS). Saída é cliente e entrada é fornecedor; `FT_TIPO` D ou B inverte. Nome do cadastro (SA1/SA2) só nas N primeiras linhas | tat | = |
 | `fis.top_ncm` | breakdown | NCM (`FT_POSIPI`) das saídas pela mesma soma; rótulo "3207.40.10", vazio ou zerado é "Sem NCM" | tat | = |
 | `fis.by_state_in` | breakdown | Valor contábil das entradas por UF (o par de `fis.by_state`) | est | = |
 
-Abas no app: **Visão geral | Centralização | Apuração | CFOP | Canceladas**. A visão geral tem o mapa do Brasil em
-blocos (`UfMap`) com `fis.by_state` ou `fis.by_state_in`.
+Abas no app: **Visão geral | Centralização | Reforma | Apuração | CFOP | Canceladas**. A visão geral tem o mapa do
+Brasil em blocos (`UfMap`) com `fis.by_state` ou `fis.by_state_in`.
+
+### Reforma tributária e conferência com a calculadora da Receita (2026-12-20)
+
+| id | Tipo | Cálculo | TTL | Sentido |
+|---|---|---|---|---|
+| `fis.cbs_balance` | kpi | Saldo de CBS da centralização (débito − crédito) | tat | = |
+| `fis.ibs_balance` | kpi | Saldo de IBS (UF + municipal) da centralização | tat | = |
+| `fis.is_total` | kpi | Imposto Seletivo das saídas | tat | = |
+| `fis.cbs_ibs` | series | Débito e crédito de CBS + IBS por mês (séries `debit` e `credit`) | tat | = |
+| `fis.rtc_check` | list | Uma linha por nota de saída com CBS/IBS no Configurador: CBS e IBS do ERP × calculadora da Receita (`MV_TDRTCURL`), situação e detalhe. Até 20 notas por página (uma chamada por nota) | op | = |
+
+- A conferência manda à calculadora só códigos e valores (NCM, CST, cClassTrib, base, quantidade, unidade,
+  município e UF da filial); nada de CNPJ, nome ou número da nota.
+- Notas de 2026: a calculadora pública (`piloto-cbs`) usa alíquota de referência própria; a diferença aparece como
+  "Alíquota difere". Para conferir 2026, instale a calculadora na rede do cliente e aponte `MV_TDRTCURL` para ela.
+- HTTPS a partir do AppServer precisa da seção SSL configurada no `appserver.ini`.
 
 ---
 
@@ -465,6 +486,7 @@ blocos (`UfMap`) com `fis.by_state` ou `fis.by_state_in`.
 | `MV_TDMINGR` | 5 | Tamanho mínimo de grupo no RH (LGPD) |
 | `MV_TDCATEX` | `A,P` | Categorias (`RA_CATFUNC`) fora do quadro do RH: autônomo e pró-labore |
 | `MV_TDROTEX` | `ADI,131,AUT` | Roteiros (`RD_ROTEIR`) fora da folha: adiantamento, 1ª parcela do 13º e autônomos |
+| `MV_TDRTCURL` | API pública de testes da Receita | Endereço da calculadora da reforma tributária usada na conferência `fis.rtc_check` (ex.: a calculadora instalada na rede do cliente) |
 
 Os parâmetros só precisam ser criados no SX6 se o cliente quiser mudar o padrão. A criação vai
 documentada no [`README.md`](../README.md).

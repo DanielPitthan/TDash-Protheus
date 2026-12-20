@@ -59,7 +59,9 @@ administrativo@azsistemas.tech.
 | `src/pcp/tdash.pcp.time.tlpp` | `User Function`s que convertem o tempo da SH6 ("HH:MM", normal ou centesimal) em horas |
 | `src/pcp/tdash.pcp.material.tlpp` | `User Function`s do balanço de matéria-prima (perda, devolvido, OPs fora da conta) |
 | `src/fis/tdash.fis.api.tlpp` | Classe `TDashFisApi`: `GET /tdash/v1/fis/{catalog,kpis,series/:id,breakdown/:id,list/:id}` |
-| `src/fis/tdash.fis.repository.tlpp` | Classe `TDashFisRepository`: SF3 (livro por nota) e SFT (livro por item) |
+| `src/fis/tdash.fis.repository.tlpp` | Classe `TDashFisRepository`: SF3 (livro por nota) e SFT (livro por item); F2D e F2E (CBS, IBS e IS) |
+| `src/fis/tdash.fis.ledger.tlpp` | Regras da centralização de débitos e créditos (CBS, IBS e IS no total a partir de jan/2027) |
+| `src/fis/tdash.fis.rtc.tlpp` | Classe `TDashFisRtcCheck`: confere as notas na calculadora da reforma tributária da Receita; lê `MV_TDRTCURL` |
 | `src/ctb/tdash.ctb.api.tlpp` | Classe `TDashCtbApi`: `GET /tdash/v1/ctb/{catalog,breakdown/:id,list/:id}` (DRE, Balanço e apoio às Configurações) |
 | `src/ctb/tdash.ctb.repository.tlpp` | Classe `TDashCtbRepository`: CVE, CTS (visões gerenciais), CQ0 e CQ2 (saldos) |
 | `src/ctb/tdash.ctb.rollup.tlpp` | `User Function` que totaliza a hierarquia das linhas da visão |
@@ -152,12 +154,14 @@ appserver.exe -console -consolelog -run=tlpp.probat.run -env=NOME_DO_AMBIENTE
 ## Parâmetros opcionais (SX6)
 
 Todos têm valor padrão no código e só precisam ser criados para mudar o padrão: `MV_TDINADD`,
-`MV_TDDIASV`, `MV_TDTOPN`, `MV_TDSEMMV`, `MV_TDVALID`, `MV_TDMINGR`, `MV_TDCATEX` e `MV_TDROTEX` (ver o catálogo de
+`MV_TDDIASV`, `MV_TDTOPN`, `MV_TDSEMMV`, `MV_TDVALID`, `MV_TDMINGR`, `MV_TDCATEX`, `MV_TDROTEX` e `MV_TDRTCURL` (ver o catálogo de
 indicadores). Hoje a API lê:
 
 - no Estoque, `MV_TDSEMMV` (dias sem movimento, padrão 180) e `MV_TDVALID` (janela de lotes a vencer, padrão 30);
 - no RH, `MV_TDMINGR` (grupo mínimo da LGPD, padrão 5), `MV_TDCATEX` (categorias fora do quadro, padrão `A,P`) e
-  `MV_TDROTEX` (roteiros fora da folha, padrão `ADI,131,AUT`).
+  `MV_TDROTEX` (roteiros fora da folha, padrão `ADI,131,AUT`);
+- no Fiscal, `MV_TDRTCURL` (endereço da calculadora da reforma tributária, padrão a API pública de testes da Receita;
+  HTTPS precisa da seção SSL no `appserver.ini`).
 
 Os demais entram junto com os indicadores que dependem deles.
 

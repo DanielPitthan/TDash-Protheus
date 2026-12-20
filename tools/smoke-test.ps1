@@ -135,6 +135,9 @@ $calls = @(
     @{ Name = "58e-fis-participantes";       Module = "FIS"; Path = "fis/breakdown/fis.top_parties?top=5&dateFrom=$monthStart&dateTo=$todayText"; Tenant = $true },
     @{ Name = "58f-fis-ncm";                 Module = "FIS"; Path = "fis/breakdown/fis.top_ncm?top=5&dateFrom=$monthStart&dateTo=$todayText"; Tenant = $true },
     @{ Name = "58g-fis-entradas-por-uf";     Module = "FIS"; Path = "fis/breakdown/fis.by_state_in?top=27&dateFrom=$monthStart&dateTo=$todayText"; Tenant = $true },
+    @{ Name = "58h-fis-reforma-kpis";        Module = "FIS"; Path = "fis/kpis?ids=fis.cbs_balance,fis.ibs_balance,fis.is_total&dateFrom=$monthStart&dateTo=$todayText&compare=prev"; Tenant = $true },
+    @{ Name = "58i-fis-cbs-ibs-serie";       Module = "FIS"; Path = "fis/series/fis.cbs_ibs?grain=month&dateFrom=$sixMonthsStart&dateTo=$todayText"; Tenant = $true },
+    @{ Name = "58j-fis-conferencia-rtc";     Module = "FIS"; Path = "fis/list/fis.rtc_check?page=1&pageSize=3&dateFrom=$monthStart&dateTo=$todayText"; Tenant = $true },
     @{ Name = "58-fis-canceladas";           Module = "FIS"; Path = "fis/list/fis.cancelled?page=1&pageSize=5&dateFrom=$monthStart&dateTo=$todayText"; Tenant = $true },
     @{ Name = "59-fis-indicador-inexistente"; Module = "FIS"; Path = "fis/kpis?ids=fis.nao_existe";                 Tenant = $true }
 )

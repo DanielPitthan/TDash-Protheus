@@ -1,0 +1,512 @@
+#include 'tlpp-core.th'
+#include 'totvs.ch'
+
+// Calculadora da Reforma Tributária do Consumo (Receita Federal / Serpro), regime regular.
+// Fonte: https://github.com/ReceitaFederal/calculadora-rtc-regime-regular (API REST, versão 1.7.x)
+#define RTC_DEFAULT_URL "https://piloto-cbs.tributos.gov.br/servico/calculadora-consumo/api/calculadora"
+#define RTC_PATH        "/observabilidade/regime-geral"
+#define RTC_TIMEOUT     20
+
+// IDs TOTVS dos tributos no Configurador de Tributos (F2E_IDTRIB), os mesmos do XML da NF-e
+#define ID_IBS_UF  "000060"
+#define ID_IBS_MUN "000061"
+#define ID_CBS     "000062"
+
+namespace tdash.fis
+
+/*/{Protheus.doc} TDashFisRtcCheck
+Conferência do IBS e da CBS das notas de saída com a calculadora oficial da Receita Federal.
+Para cada nota da página, monta a operação com os itens (NCM, CST, cClassTrib, base, quantidade e unidade, e a
+partir de 2027 as alíquotas nominais do ERP), envia para POST /observabilidade/regime-geral e compara os valores
+de CBS, IBS UF e IBS município do ERP com os da calculadora.
+URL da calculadora: parâmetro MV_TDRTCURL (padrão: instalação pública da Receita). Para conferir documentos de
+2026 prefira a instalação local (perfil offline, banco oficial), porque o ambiente público é de homologação.
+O que vai para a calculadora: só códigos fiscais e valores (sem CNPJ, nome ou número da nota).
+@type class
+@author TDash
+@since 20/12/2026
+/*/
+class TDashFisRtcCheck
+    public method new()
+    public method check(dFrom as date, dTo as date, nPage as numeric, nPageSize as numeric) as json
+
+    private data cUrl   as character
+    private data nCity  as numeric
+    private data cState as character
+
+    private method checkDocument(jDoc as json, oRepo as object) as json
+    private method post(jOperation as json, cError as character) as json
+endclass
+
+method new() class TDashFisRtcCheck
+    local nCity  := 0 as numeric
+    local cState := "" as character
+
+    branchCity(@nCity, @cState)
+    ::cUrl   := AllTrim(SuperGetMV("MV_TDRTCURL", .F., RTC_DEFAULT_URL))
+    ::nCity  := nCity
+    ::cState := cState
+return self
+
+/*/{Protheus.doc} check
+Página da conferência: uma linha por nota de saída com CBS/IBS no período.
+@type method
+@author TDash
+@since 20/12/2026
+@param dFrom, date, início (emissão)
+@param dTo, date, fim
+@param nPage, numeric, página
+@param nPageSize, numeric, notas por página (cada nota é uma chamada à calculadora)
+@return json, { items, total, hasNext }
+/*/
+method check(dFrom as date, dTo as date, nPage as numeric, nPageSize as numeric) as json class TDashFisRtcCheck
+    local oRepo   := TDashFisRepository():new() as object
+    local jPage   as json
+    local jResult := jsonObject():new() as json
+    local aItems  := {} as array
+    local nX      := 0 as numeric
+
+    jPage := oRepo:rtcDocuments(dFrom, dTo, nPage, nPageSize)
+    for nX := 1 to Len(jPage["items"])
+        aAdd(aItems, ::checkDocument(jPage["items"][nX], oRepo))
+    next nX
+
+    jResult["items"]   := aItems
+    jResult["total"]   := jPage["total"]
+    jResult["hasNext"] := jPage["hasNext"]
+return jResult
+
+/*/{Protheus.doc} checkDocument
+Confere uma nota: monta a operação, chama a calculadora e compara.
+@type method
+@author TDash
+@since 20/12/2026
+@param jDoc, json, nota de rtcDocuments
+@param oRepo, object, TDashFisRepository
+@return json, linha da lista { document, issueDate, cbsErp, cbsCalc, ibsErp, ibsCalc, status, detail }
+/*/
+method checkDocument(jDoc as json, oRepo as object) as json class TDashFisRtcCheck
+    local jLine   := jsonObject():new() as json
+    local jBuild  as json
+    local jResp   as json
+    local jResult as json
+    local cError  := "" as character
+
+    jBuild := u_rtcBuild(oRepo:rtcItems(jDoc["doc"], jDoc["serie"], jDoc["client"], jDoc["store"]), jDoc["issue"], ::nCity, ::cState)
+
+    jLine["document"]  := "NF " + AllTrim(jDoc["doc"]) + "/" + AllTrim(jDoc["serie"])
+    jLine["issueDate"] := Transform(jDoc["issue"], "@R 9999-99-99")
+    jLine["cbsErp"]    := Round(jBuild["erp"]["cbs"], 2)
+    jLine["ibsErp"]    := Round(jBuild["erp"]["ibsUf"] + jBuild["erp"]["ibsMun"], 2)
+    jLine["cbsCalc"]   := 0
+    jLine["ibsCalc"]   := 0
+
+    if !Empty(jBuild["error"])
+        jLine["status"] := "Sem dados no ERP"
+        jLine["detail"] := jBuild["error"]
+        return jLine
+    endIf
+
+    jResp := ::post(jBuild["operation"], @cError)
+    if !Empty(cError)
+        jLine["status"] := "Falha na calculadora"
+        jLine["detail"] := cError
+        return jLine
+    endIf
+
+    jResult := u_rtcCompare(jBuild, jResp)
+    jLine["cbsCalc"] := jResult["cbs"]
+    jLine["ibsCalc"] := jResult["ibs"]
+    jLine["status"]  := jResult["status"]
+    jLine["detail"]  := jResult["detail"]
+return jLine
+
+/*/{Protheus.doc} post
+Envia a operação para a calculadora (POST /observabilidade/regime-geral, que responde 200 mesmo com itens em erro).
+@type method
+@author TDash
+@since 20/12/2026
+@param jOperation, json, operação (u_rtcBuild)
+@param cError, character, mensagem de erro (por referência; vazia quando deu certo)
+@return json, resposta da calculadora (vazia quando falhou)
+/*/
+method post(jOperation as json, cError as character) as json class TDashFisRtcCheck
+    local jResp    := jsonObject():new() as json
+    local oClient  as object
+    local aHeader  := { "Content-Type: application/json", "Accept: application/json" } as array
+    local cHost    := "" as character
+    local cPath    := "" as character
+    local cBody    := "" as character
+    local xParse
+    local xCode
+    local nCode    := 0 as numeric
+    local lOk      := .F. as logical
+
+    cError := ""
+    splitUrl(::cUrl, @cHost, @cPath)
+
+    TRY
+        oClient := FWRest():New(cHost)
+        oClient:SetPath(cPath + RTC_PATH)
+        oClient:SetTimeOut(RTC_TIMEOUT)
+        oClient:SetChkStatus(.F.)
+        oClient:SetPostParams(jOperation:toJson())
+        lOk   := oClient:Post(aHeader)
+        xCode := oClient:GetHTTPCode()
+        if valType(xCode) == "N"
+            nCode := xCode
+        elseIf valType(xCode) == "C"
+            nCode := Val(xCode)
+        endIf
+        if lOk
+            cBody := oClient:GetResult()
+        else
+            cError := "Sem conexão com a calculadora (" + AllTrim(cValToChar(oClient:GetLastError())) + ")"
+        endIf
+        FreeObj(oClient)
+    CATCH oError
+        cError := "Falha ao chamar a calculadora: " + oError:description
+    ENDTRY
+
+    if Empty(cError) .and. nCode <> 200
+        cError := "A calculadora respondeu HTTP " + cValToChar(nCode)
+    endIf
+    if Empty(cError)
+        xParse := jResp:fromJson(cBody)
+        if valType(xParse) == "C"
+            cError := "Resposta da calculadora fora do formato esperado"
+        endIf
+    endIf
+    if !Empty(cError)
+        FWLogMsg("ERROR", , "TDASH", "TDashFisRtcCheck", , "01", cHost + cPath + RTC_PATH + ": " + cError, 0, 0, {})
+    endIf
+return jResp
+
+/*/{Protheus.doc} u_rtcBuild
+Monta a operação da calculadora a partir das linhas de rtcItems (uma por tributo do item) e soma os valores do ERP.
+- Itens agrupados pelo número do item da nota (numero sequencial na operação);
+- cClassTrib = CST + código da classificação (CJ3_CST + CJ3_CCT); item sem CST ou classificação é erro;
+- baseCalculo = base da CBS do item (ou do IBS, sem CBS);
+- aliquotasNominais só para fato gerador a partir de 01/01/2027 (antes disso a calculadora proíbe): alíquota
+  original quando há redução (como no XML da NF-e), senão a alíquota do tributo;
+- valor do ERP = valor escriturado (CJ3_VLTRIB, o que vai no XML) ou, sem escrituração, o calculado (F2D_VALOR).
+@type user function
+@author TDash
+@since 20/12/2026
+@param aRows, array, linhas de TDashFisRepository:rtcItems
+@param cIssue, character, emissão AAAAMMDD
+@param nCity, numeric, código IBGE do município (7 dígitos)
+@param cState, character, UF
+@return json, { operation, erp: { cbs, ibsUf, ibsMun, cbsRate, ibsUfRate, ibsMunRate, items }, error }
+/*/
+User Function rtcBuild(aRows as array, cIssue as character, nCity as numeric, cState as character) as json
+    local jBuild  := jsonObject():new() as json
+    local jOp     := jsonObject():new() as json
+    local jErp    := jsonObject():new() as json
+    local jItem   as json
+    local jRates  as json
+    local jRow    as json
+    local aItems  := {} as array
+    local aKeys   := {} as array
+    local cError  := "" as character
+    local cClass  := "" as character
+    local lRates  := cIssue >= "20270101" as logical
+    local nRate   := 0 as numeric
+    local nValue  := 0 as numeric
+    local nPos    := 0 as numeric
+    local nX      := 0 as numeric
+
+    jErp["cbs"]        := 0
+    jErp["ibsUf"]      := 0
+    jErp["ibsMun"]     := 0
+    jErp["cbsRate"]    := 0
+    jErp["ibsUfRate"]  := 0
+    jErp["ibsMunRate"] := 0
+
+    for nX := 1 to Len(aRows)
+        jRow := aRows[nX]
+        nPos := AScan(aKeys, {|x| x == jRow["item"]})
+        if nPos == 0
+            jItem := jsonObject():new()
+            jItem["numero"]     := Len(aItems) + 1
+            jItem["cst"]        := ""
+            jItem["cClassTrib"] := ""
+            jItem["quantidade"] := jRow["qty"]
+            if !Empty(jRow["unit"])
+                jItem["unidade"] := jRow["unit"]
+            endIf
+            if !Empty(jRow["ncm"])
+                jItem["ncm"] := jRow["ncm"]
+            endIf
+            jItem["baseCalculo"] := Round(jRow["base"], 2)
+            if lRates
+                jRates := jsonObject():new()
+                jRates["cbs"]          := 0
+                jRates["ibsEstadual"]  := 0
+                jRates["ibsMunicipal"] := 0
+                jItem["aliquotasNominais"] := jRates
+            endIf
+            aAdd(aItems, jItem)
+            aAdd(aKeys, jRow["item"])
+            nPos := Len(aItems)
+        endIf
+        jItem := aItems[nPos]
+
+        if Empty(jItem["cst"]) .and. !Empty(jRow["cst"]) .and. !Empty(jRow["cct"])
+            jItem["cst"]        := jRow["cst"]
+            jItem["cClassTrib"] := jRow["cst"] + jRow["cct"]
+        endIf
+
+        nRate := jRow["rate"]
+        if jRow["redPct"] > 0 .and. jRow["origRate"] > 0
+            nRate := jRow["origRate"]
+        endIf
+        nValue := jRow["value"]
+        if jRow["hasCj3"]
+            nValue := jRow["booked"]
+        endIf
+
+        do case
+            case jRow["idTrib"] == ID_CBS
+                jErp["cbs"] += nValue
+                jErp["cbsRate"] := nRate
+                jItem["baseCalculo"] := Round(jRow["base"], 2)
+                if lRates
+                    jItem["aliquotasNominais"]["cbs"] := nRate
+                endIf
+            case jRow["idTrib"] == ID_IBS_UF
+                jErp["ibsUf"] += nValue
+                jErp["ibsUfRate"] := nRate
+                if lRates
+                    jItem["aliquotasNominais"]["ibsEstadual"] := nRate
+                endIf
+            case jRow["idTrib"] == ID_IBS_MUN
+                jErp["ibsMun"] += nValue
+                jErp["ibsMunRate"] := nRate
+                if lRates
+                    jItem["aliquotasNominais"]["ibsMunicipal"] := nRate
+                endIf
+        endCase
+    next nX
+
+    for nX := 1 to Len(aItems)
+        if Empty(aItems[nX]["cClassTrib"])
+            cError := "Item " + aKeys[nX] + " sem CST ou classificação tributária (cClassTrib) na escrituração (CJ3)."
+            exit
+        endIf
+    next nX
+    if Len(aItems) == 0
+        cError := "Nota sem IBS ou CBS no Configurador de Tributos."
+    endIf
+    if Empty(cError) .and. (nCity == 0 .or. Empty(cState))
+        cError := "Município da filial (M0_CODMUN) não informado no cadastro de empresas."
+    endIf
+
+    jOp["id"]            := "tdash-" + cIssue
+    jOp["versao"]        := "1.0.0"
+    jOp["dhFatoGerador"] := Transform(cIssue, "@R 9999-99-99") + "T12:00:00-03:00"
+    jOp["municipio"]     := nCity
+    jOp["uf"]            := cState
+    jOp["itens"]         := aItems
+
+    jErp["items"] := Len(aItems)
+    jBuild["operation"] := jOp
+    jBuild["erp"]       := jErp
+    jBuild["error"]     := cError
+return jBuild
+
+/*/{Protheus.doc} u_rtcCompare
+Compara o ERP com a resposta da calculadora (observabilidade).
+- Item com estadoItem fora de CALCULADO / CALCULO_SIMULADO: "Inconsistência" com a mensagem da calculadora;
+- Alíquota da CBS da calculadora diferente da do ERP (documentos de 2026, em que a calculadora usa a alíquota de
+  referência dela): "Alíquota difere";
+- Diferença de CBS ou de IBS maior que 1 centavo por item (arredondamento por item): "Diverge"; senão "Confere".
+@type user function
+@author TDash
+@since 20/12/2026
+@param jBuild, json, resultado de u_rtcBuild
+@param jResp, json, resposta da calculadora
+@return json, { cbs, ibs, status, detail }
+/*/
+User Function rtcCompare(jBuild as json, jResp as json) as json
+    local jResult  := jsonObject():new() as json
+    local jErp     := jBuild["erp"] as json
+    local aObjects := {} as array
+    local xValue
+    local cDetail  := "" as character
+    local cState   := "" as character
+    local nTol     := 0.01 * Max(jErp["items"], 1) as numeric
+    local nCbs     := 0 as numeric
+    local nIbsUf   := 0 as numeric
+    local nIbsMun  := 0 as numeric
+    local nRate    := 0 as numeric
+    local nX       := 0 as numeric
+
+    xValue := jsonPath(jResp, { "objetos" })
+    if valType(xValue) == "A"
+        aObjects := xValue
+    endIf
+
+    for nX := 1 to Len(aObjects)
+        cState := cValToChar(jsonPath(aObjects[nX], { "estadoItem" }))
+        if !(cState == "CALCULADO" .or. cState == "CALCULO_SIMULADO")
+            cDetail := "Item " + cValToChar(jsonPath(aObjects[nX], { "nObj" })) + ": " + firstError(aObjects[nX], cState)
+            exit
+        endIf
+    next nX
+
+    nCbs    := toNumber(jsonPath(jResp, { "total", "tribCalc", "IBSCBSTot", "gCBS", "vCBS" }))
+    nIbsUf  := toNumber(jsonPath(jResp, { "total", "tribCalc", "IBSCBSTot", "gIBS", "gIBSUF", "vIBSUF" }))
+    nIbsMun := toNumber(jsonPath(jResp, { "total", "tribCalc", "IBSCBSTot", "gIBS", "gIBSMun", "vIBSMun" }))
+    if Len(aObjects) > 0
+        nRate := toNumber(jsonPath(aObjects[1], { "tribCalc", "IBSCBS", "gIBSCBS", "gCBS", "pCBS" }))
+    endIf
+
+    jResult["cbs"] := Round(nCbs, 2)
+    jResult["ibs"] := Round(nIbsUf + nIbsMun, 2)
+
+    do case
+        case Len(aObjects) == 0
+            jResult["status"] := "Falha na calculadora"
+            jResult["detail"] := "A calculadora não devolveu os itens."
+        case !Empty(cDetail)
+            jResult["status"] := "Inconsistência"
+            jResult["detail"] := cDetail
+        case nRate > 0 .and. jErp["cbsRate"] > 0 .and. Abs(nRate - jErp["cbsRate"]) > 0.0001
+            jResult["status"] := "Alíquota difere"
+            jResult["detail"] := "CBS: calculadora " + rateText(nRate) + " x ERP " + rateText(jErp["cbsRate"]) + "."
+        case Abs(nCbs - jErp["cbs"]) > nTol .or. Abs(nIbsUf - jErp["ibsUf"]) > nTol .or. Abs(nIbsMun - jErp["ibsMun"]) > nTol
+            jResult["status"] := "Diverge"
+            jResult["detail"] := "CBS " + moneyText(jErp["cbs"]) + " x " + moneyText(nCbs) + "; IBS UF " + moneyText(jErp["ibsUf"]) + ;
+                " x " + moneyText(nIbsUf) + "; IBS município " + moneyText(jErp["ibsMun"]) + " x " + moneyText(nIbsMun) + " (ERP x calculadora)."
+        otherwise
+            jResult["status"] := "Confere"
+            jResult["detail"] := ""
+    endCase
+return jResult
+
+/*/{Protheus.doc} jsonPath
+Valor de um caminho de propriedades num json; Nil quando algum nível falta.
+@type static function
+@author TDash
+@since 20/12/2026
+/*/
+Static Function jsonPath(jNode as json, aKeys as array)
+    local xNode := jNode
+    local nX    := 0 as numeric
+
+    for nX := 1 to Len(aKeys)
+        if valType(xNode) <> "J" .or. !xNode:hasProperty(aKeys[nX])
+            return Nil
+        endIf
+        xNode := xNode[aKeys[nX]]
+    next nX
+return xNode
+
+/*/{Protheus.doc} toNumber
+Número de um valor da calculadora (os valores vêm como texto, ex.: "112.00"); 0 quando falta.
+@type static function
+@author TDash
+@since 20/12/2026
+/*/
+Static Function toNumber(xValue) as numeric
+    local nValue := 0 as numeric
+
+    if valType(xValue) == "N"
+        nValue := xValue
+    elseIf valType(xValue) == "C"
+        nValue := Val(xValue)
+    endIf
+return nValue
+
+/*/{Protheus.doc} firstError
+Mensagem do primeiro erro de um item da calculadora (detail ou title), em CP1252.
+@type static function
+@author TDash
+@since 20/12/2026
+/*/
+Static Function firstError(jObject as json, cState as character) as character
+    local xErrors := jsonPath(jObject, { "erros" })
+    local cText   := "" as character
+    local xPlain
+
+    if valType(xErrors) == "A" .and. Len(xErrors) > 0
+        cText := cValToChar(jsonPath(xErrors[1], { "detail" }))
+        if Empty(cText) .or. cText == "NIL"
+            cText := cValToChar(jsonPath(xErrors[1], { "title" }))
+        endIf
+        cText := AllTrim(cValToChar(jsonPath(xErrors[1], { "code" }))) + " " + cText
+    endIf
+    if Empty(cText)
+        cText := cState
+    endIf
+    xPlain := DecodeUTF8(cText)
+    if valType(xPlain) == "C"
+        cText := xPlain
+    endIf
+return Left(AllTrim(cText), 250)
+
+/*/{Protheus.doc} rateText
+Alíquota em texto (ex.: 0,9000%).
+@type static function
+@author TDash
+@since 20/12/2026
+/*/
+Static Function rateText(nRate as numeric) as character
+return AllTrim(Transform(nRate, "@E 999.9999")) + "%"
+
+/*/{Protheus.doc} moneyText
+Valor em texto (ex.: 1.234,56).
+@type static function
+@author TDash
+@since 20/12/2026
+/*/
+Static Function moneyText(nValue as numeric) as character
+return AllTrim(Transform(nValue, "@E 999,999,999.99"))
+
+/*/{Protheus.doc} splitUrl
+Separa a URL da calculadora em host (FWRest():New) e caminho base (SetPath).
+Ex.: https://piloto-cbs.tributos.gov.br/servico/calculadora-consumo/api/calculadora
+     -> https://piloto-cbs.tributos.gov.br + /servico/calculadora-consumo/api/calculadora
+@type static function
+@author TDash
+@since 20/12/2026
+/*/
+Static Function splitUrl(cUrl as character, cHost as character, cPath as character)
+    local cClean  := AllTrim(cUrl) as character
+    local nScheme := At("://", cClean) as numeric
+    local cRest   := "" as character
+    local nSlash  := 0 as numeric
+
+    if Right(cClean, 1) == "/"
+        cClean := Left(cClean, Len(cClean) - 1)
+    endIf
+    cRest  := SubStr(cClean, nScheme + 3)
+    nSlash := At("/", cRest)
+    if nSlash > 0
+        cHost := Left(cClean, nScheme + 2) + Left(cRest, nSlash - 1)
+        cPath := SubStr(cRest, nSlash)
+    else
+        cHost := cClean
+        cPath := ""
+    endIf
+return
+
+/*/{Protheus.doc} branchCity
+Município (código IBGE de 7 dígitos) e UF da filial do app, do cadastro de empresas (SM0).
+@type static function
+@author TDash
+@since 20/12/2026
+/*/
+Static Function branchCity(nCity as numeric, cState as character)
+    local aData := FWSM0Util():GetSM0Data(cEmpAnt, cFilAnt, { "M0_CODMUN", "M0_ESTENT" }) as array
+    local nX    := 0 as numeric
+
+    for nX := 1 to Len(aData)
+        if AllTrim(aData[nX][1]) == "M0_CODMUN"
+            nCity := Val(AllTrim(cValToChar(aData[nX][2])))
+        elseIf AllTrim(aData[nX][1]) == "M0_ESTENT"
+            cState := AllTrim(cValToChar(aData[nX][2]))
+        endIf
+    next nX
+return

@@ -532,9 +532,10 @@ ajuste "Usar CBS/IBS no lugar de PIS/COFINS" do app (não há parâmetro no Prot
 ## Livros Fiscais — `FIS`
 
 - **Rotas:** `/tdash/v1/fis/...`, com `x-erp-module: FIS`.
-- **Abas no app:** Visão geral · Centralização · Apuração · CFOP · Canceladas.
+- **Abas no app:** Visão geral · Centralização · Reforma · Apuração · CFOP · Canceladas.
 - **Fontes:** `src/fis/tdash.fis.api.tlpp`, `src/fis/tdash.fis.repository.tlpp`, `src/fis/tdash.fis.ledger.tlpp`
-  (regras da centralização, testadas em `tests/fis/test_tdash_fis_ledger.tlpp`).
+  (regras da centralização), `src/fis/tdash.fis.rtc.tlpp` (conferência com a calculadora da Receita); regras
+  testadas em `tests/fis/test_tdash_fis_ledger.tlpp`.
 
 ### Catálogo
 
@@ -550,14 +551,19 @@ ajuste "Usar CBS/IBS no lugar de PIS/COFINS" do app (não há parâmetro no Prot
 | `fis.by_state` | breakdown | Saídas por UF | `BRL` | `neutral` | 12 h |
 | `fis.cancelled` | kpi, list | Notas canceladas | `COUNT` | `down_is_good` | 12 h |
 | `fis.tax_burden` | kpi | Carga tributária das saídas | `PCT` | `down_is_good` | 30 min |
-| `fis.ledger_debit` | kpi | Débitos de tributos (sem CBS e IBS) | `BRL` | `neutral` | 30 min |
-| `fis.ledger_credit` | kpi | Créditos de tributos (sem CBS e IBS) | `BRL` | `neutral` | 30 min |
+| `fis.ledger_debit` | kpi | Débitos de tributos | `BRL` | `neutral` | 30 min |
+| `fis.ledger_credit` | kpi | Créditos de tributos | `BRL` | `neutral` | 30 min |
 | `fis.ledger_balance` | kpi | Saldo dos tributos (débito - crédito) | `BRL` | `neutral` | 30 min |
 | `fis.ledger_trend` | series | Débitos x créditos de tributos | `BRL` | `neutral` | 30 min |
 | `fis.ledger` | list | Centralização de débitos e créditos | `BRL` | `neutral` | 30 min |
 | `fis.top_parties` | breakdown | Clientes e fornecedores por tributos | `BRL` | `neutral` | 30 min |
 | `fis.top_ncm` | breakdown | NCM das saídas por tributos | `BRL` | `neutral` | 30 min |
 | `fis.by_state_in` | breakdown | Entradas por UF | `BRL` | `neutral` | 12 h |
+| `fis.cbs_balance` | kpi | Saldo de CBS (débito - crédito) | `BRL` | `neutral` | 30 min |
+| `fis.ibs_balance` | kpi | Saldo de IBS (débito - crédito) | `BRL` | `neutral` | 30 min |
+| `fis.is_total` | kpi | Imposto Seletivo das saídas | `BRL` | `neutral` | 30 min |
+| `fis.cbs_ibs` | series | Débito e crédito de CBS e IBS | `BRL` | `neutral` | 30 min |
+| `fis.rtc_check` | list | Conferência com a calculadora da Receita | `BRL` | `neutral` | 5 min |
 
 **O que a tela chama**
 
@@ -566,6 +572,10 @@ ajuste "Usar CBS/IBS no lugar de PIS/COFINS" do app (não há parâmetro no Prot
   - série `fis.ledger_trend`, 12 meses;
   - `breakdown` de `fis.by_state` ou `fis.by_state_in` (top 27, mapa), `fis.top_parties` e `fis.top_ncm` (top 10).
 - **Centralização:** lista `fis.ledger` com `dateFrom`, `dateTo` e `scope=branch` ou `scope=all`.
+- **Reforma:**
+  - `kpis`: `fis.cbs_balance`, `fis.ibs_balance`, `fis.is_total`;
+  - série `fis.cbs_ibs`, 12 meses;
+  - botão "Conferir notas do período": lista `fis.rtc_check` com `dateFrom`, `dateTo` (até 20 notas por página).
 - **Apuração:**
   - `kpis`: `fis.icms_balance`, `fis.ipi_balance`, `fis.pis_cofins`, `fis.iss`, `fis.icms_st`, `fis.difal`;
   - série mensal do imposto escolhido (`debit` e `credit`), 6 meses.
@@ -581,7 +591,10 @@ ajuste "Usar CBS/IBS no lugar de PIS/COFINS" do app (não há parâmetro no Prot
 | ICMS ST e DIFAL | `TDashFisRepository:sumField` |
 | Canceladas (pela data de cancelamento, uma por nota) | `TDashFisRepository:cancelledFrom` |
 | Centralização: débito e crédito de cada tributo por dia, somados no mês | `TDashFisRepository:ledgerMonths`, `reformSql`, `readLedger` |
-| Tributos da centralização, total sem CBS e IBS, situação, carga tributária | `tdash.fis.u_ledgerTaxes`, `u_ledgerTotals`, `u_ledgerStatus`, `u_taxBurden` (testadas) |
+| CBS, IBS e IS pelo id TOTVS do tributo (`F2E_IDTRIB` 000062, 000060/000061, 000063) | `TDashFisRepository:reformSql` |
+| Tributos da centralização; CBS, IBS e IS entram no total a partir de jan/2027 | `tdash.fis.u_ledgerTaxes`, `u_reformStart`, `u_inTotal`, `u_reformPhase`, `u_ledgerTotals`, `u_ledgerPeriodTotals` (testadas) |
+| Situação e carga tributária (com CBS, IBS e IS a partir de jan/2027) | `u_ledgerStatus`, `u_taxBurden` (testadas) |
+| Conferência com a calculadora da Receita: monta a operação, chama a API e compara | `TDashFisRtcCheck`, `u_rtcBuild`, `u_rtcCompare` (testadas); notas e itens em `rtcDocuments`, `rtcItems` |
 | Tabela por filial e de todas as filiais | `u_ledgerLines`, `u_branchLines` (testadas); filiais do usuário em `userBranches` |
 | Participantes e NCM por tributos | `TDashFisRepository:topParties`, `topNcm`; rótulo do NCM em `u_ncmLabel` |
 
@@ -593,7 +606,7 @@ ajuste "Usar CBS/IBS no lugar de PIS/COFINS" do app (não há parâmetro no Prot
 | `getKpis()` | GET /tdash/v1/fis/kpis?ids=a,b&dateFrom=AAAAMMDD&dateTo=AAAAMMDD&compare=none\|prev\|yoy Todos os indicadores são de período e aceitam comparação |
 | `getSeries()` | GET /tdash/v1/fis/series/:id?dateFrom&dateTo Débito e crédito do imposto por mês: séries "debit" (saídas) e "credit" (entradas) |
 | `getBreakdown()` | GET /tdash/v1/fis/breakdown/:id?top=10&dateFrom&dateTo fis.by_cfop: valor contábil por CFOP |
-| `getList()` | GET /tdash/v1/fis/list/fis.cancelled?dateFrom&dateTo&page=1&pageSize=20 Notas fiscais canceladas no período (pela data de cancelamento); GET /tdash/v1/fis/list/fis.ledger?dateFrom&dateTo&scope=branch\|all centralização de débitos e créditos |
+| `getList()` | GET /tdash/v1/fis/list/fis.cancelled?dateFrom&dateTo&page=1&pageSize=20 Notas fiscais canceladas no período (pela data de cancelamento); GET /tdash/v1/fis/list/fis.ledger?dateFrom&dateTo&scope=branch\|all centralização de débitos e créditos; GET /tdash/v1/fis/list/fis.rtc_check?dateFrom&dateTo&page=1&pageSize=10 conferência das notas com a calculadora da Receita |
 | `ledger(dFrom as date, dTo as date) as array` | Centralização da filial do app por mês, guardada na requisição |
 | `ledgerList(cScope as character, dFrom as date, dTo as date) as json` | Tabela da centralização (filial ou todas as filiais) |
 | `static userBranches() as array` | Filiais da empresa do app liberadas ao usuário |
@@ -617,6 +630,17 @@ ajuste "Usar CBS/IBS no lugar de PIS/COFINS" do app (não há parâmetro no Prot
 | `cancelledFrom() as character` | FROM/WHERE das notas canceladas (alias F3) |
 | `bindPeriod(oQuery as object, cTable as character, dFrom as date, dTo as date)` | Binds filial + período (posições 1 a 3) de qualquer consulta deste repositório |
 | `numberOf(cAlias as character, cField as character) as numeric` | Valor numérico de um campo da linha atual; 0 quando nulo (ex.: SUM sem linhas) |
+| `rtcDocuments(dFrom as date, dTo as date, nPage as numeric, nPageSize as numeric) as json` | Notas de saída com CBS ou IBS calculados no Configurador (F2D + F2E), da mais recente para a mais antiga, paginadas |
+| `rtcItems(cDoc, cSerie, cClient, cStore) as array` | Tributos de cada item da nota: NCM, quantidade, unidade, base, alíquota, valor (F2D) e, se houver, CST, cClassTrib e valor escriturado (CJ3) |
+
+### Conferência com a calculadora da Receita (`TDashFisRtcCheck`)
+
+| Método / função | O que faz |
+|---|---|
+| `new()` | Lê `MV_TDRTCURL` (padrão: API pública de testes da Receita) e o município IBGE e a UF da filial (`M0_CODMUN`, `M0_ESTENT`) |
+| `check(dFrom, dTo, nPage, nPageSize) as json` | Confere uma página de notas e devolve as linhas da lista `fis.rtc_check` |
+| `u_rtcBuild(aRows, cIssue, nCity, cState) as json` | Monta o JSON da calculadora (`/observabilidade/regime-geral`). As `aliquotasNominais` só vão a partir de 2027-01-01 (antes a calculadora recusa) |
+| `u_rtcCompare(jBuild, jResp) as json` | Compara CBS e IBS: "Confere", "Diverge" (> 1 centavo por item), "Alíquota difere", "Inconsistência" (item recusado pela calculadora) ou "Falha na calculadora" |
 
 ## Contabilidade — `CTB`
 

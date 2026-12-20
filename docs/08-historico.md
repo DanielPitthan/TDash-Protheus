@@ -3,6 +3,12 @@
 Do mais recente para o mais antigo. Cada linha diz o que mudou para quem mantém os fontes. O porquê de cada regra
 está no [catálogo de indicadores](10-catalogo-de-indicadores.md).
 
+## 2026-12-20
+
+| Módulo | Mudança | Fontes |
+|---|---|---|
+| FIS | **Reforma tributária 2027 e conferência com a calculadora da Receita**: CBS, IBS e IS reconhecidos pelo id TOTVS (`F2E_IDTRIB`), sem somar crédito presumido/monofásico/regular em dobro; Imposto Seletivo novo; CBS/IBS/IS entram no total e na carga tributária a partir de jan/2027; saldos de CBS, IBS e IS, série `fis.cbs_ibs` e lista `fis.rtc_check`, que confere as notas na calculadora (`MV_TDRTCURL`) | `fis/tdash.fis.ledger`, `fis/tdash.fis.repository` (`reformSql`, `rtcDocuments`, `rtcItems`), `fis/tdash.fis.rtc` (novo), `fis/tdash.fis.api`; teste `tests/fis/test_tdash_fis_ledger`; `tools/diagnostico-fiscal-reforma.sql` |
+
 ## 2026-10-28
 
 | Módulo | Mudança |
