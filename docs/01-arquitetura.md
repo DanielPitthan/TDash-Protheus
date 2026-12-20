@@ -157,6 +157,7 @@ Todos têm valor padrão no código. Só crie no SX6 se precisar mudar o padrão
 | `MV_TDMINGR` | 5 | `tdash.gpe.api.tlpp` | Tamanho mínimo de grupo no RH (LGPD) |
 | `MV_TDCATEX` | `A,P` | `tdash.gpe.repository.tlpp` | Categorias (`RA_CATFUNC`) fora do quadro do RH |
 | `MV_TDROTEX` | `ADI,131,AUT` | `tdash.gpe.repository.tlpp` | Roteiros (`RD_ROTEIR`) fora da folha |
+| `MV_TDRTCURL` | API pública de testes da Receita | `tdash.fis.rtc.tlpp` | Endereço da calculadora da reforma tributária (conferência `fis.rtc_check`) |
 
 Parâmetros padrão do Protheus que o TDash lê (não crie: eles já existem no ambiente):
 

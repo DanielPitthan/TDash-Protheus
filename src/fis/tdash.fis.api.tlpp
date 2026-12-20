@@ -153,7 +153,8 @@ return .T.
 /*/{Protheus.doc} getSeries
 GET /tdash/v1/fis/series/:id?dateFrom&dateTo
 Débito e crédito do imposto por mês: séries "debit" (saídas) e "credit" (entradas). A série é sempre mensal.
-fis.ledger_trend: débitos e créditos de todos os tributos da centralização que entram no total (sem CBS e IBS).
+fis.ledger_trend: débitos e créditos dos tributos que entram no total da centralização (CBS, IBS e IS a partir de
+jan/2027). fis.cbs_ibs: débito e crédito de CBS + IBS por mês.
 @type method
 @author TDash
 @since 21/10/2026
@@ -198,11 +199,17 @@ method getSeries() class TDashFisApi
     endCase
 
     TRY
-        if cId == "fis.ledger_trend"
+        if cId == "fis.ledger_trend" .or. cId == "fis.cbs_ibs"
             // A centralização já vem por mês
             aMonths := ::ledger(oPeriod:dFrom, oPeriod:dTo)
             for nX := 1 to Len(aMonths)
-                jTotals := tdash.fis.u_ledgerTotals(aMonths[nX])
+                if cId == "fis.cbs_ibs"
+                    jTotals := jsonObject():new()
+                    jTotals["debit"]  := Round(aMonths[nX]["cbs_d"] + aMonths[nX]["ibs_d"], 2)
+                    jTotals["credit"] := Round(aMonths[nX]["cbs_c"] + aMonths[nX]["ibs_c"], 2)
+                else
+                    jTotals := tdash.fis.u_ledgerTotals(aMonths[nX])
+                endIf
                 aAdd(aDebit,  { aMonths[nX]["month"], jTotals["debit"] })
                 aAdd(aCredit, { aMonths[nX]["month"], jTotals["credit"] })
                 aAdd(aKeys, aMonths[nX]["month"])
@@ -309,6 +316,9 @@ Notas fiscais canceladas no período (pela data de cancelamento).
 GET /tdash/v1/fis/list/fis.ledger?dateFrom&dateTo&scope=branch|all
 Centralização de débitos e créditos: scope=branch (padrão) é a filial do app com débito, crédito, saldo e situação;
 scope=all traz o saldo de cada filial liberada ao usuário (na empresa do app) e a soma. Sempre uma página só.
+GET /tdash/v1/fis/list/fis.rtc_check?dateFrom&dateTo&page=1&pageSize=10
+Conferência do IBS e da CBS das notas de saída com a calculadora da Receita Federal (TDashFisRtcCheck): uma
+chamada à calculadora por nota, por isso no máximo 20 notas por página.
 @type method
 @author TDash
 @since 21/10/2026
@@ -319,6 +329,7 @@ method getList() class TDashFisApi
     local oHelper   := tdash.core.TDashResponseHelper():new() as object
     local oPeriod   := tdash.core.TDashPeriod():new() as object
     local oRepo     := TDashFisRepository():new() as object
+    local oCheck    as object
     local jBody     as json
     local aDef      := {} as array
     local aColumns  := {} as array
@@ -348,6 +359,10 @@ method getList() class TDashFisApi
     if Empty(cScope)
         cScope := "branch"
     endIf
+    if cId == "fis.rtc_check"
+        nPageSize := Min(nPageSize, 20)
+    endIf
+
     if cId == "fis.ledger" .and. AScan({ "branch", "all" }, {|x| x == cScope}) == 0
         oHelper:badRequest("scope inválido. Use branch ou all.")
         return .T.
@@ -356,6 +371,18 @@ method getList() class TDashFisApi
     TRY
         if cId == "fis.ledger"
             jBody := ::ledgerList(cScope, oPeriod:dFrom, oPeriod:dTo)
+        elseIf cId == "fis.rtc_check"
+            oCheck := TDashFisRtcCheck():new()
+            jBody  := oCheck:check(oPeriod:dFrom, oPeriod:dTo, nPage, nPageSize)
+            aAdd(aColumns, tdash.core.u_jsonColumn("document", "Nota fiscal", "text"))
+            aAdd(aColumns, tdash.core.u_jsonColumn("issueDate", "Emissão", "date"))
+            aAdd(aColumns, tdash.core.u_jsonColumn("status", "Situação", "text"))
+            aAdd(aColumns, tdash.core.u_jsonColumn("cbsErp", "CBS no ERP", "BRL"))
+            aAdd(aColumns, tdash.core.u_jsonColumn("cbsCalc", "CBS na calculadora", "BRL"))
+            aAdd(aColumns, tdash.core.u_jsonColumn("ibsErp", "IBS no ERP", "BRL"))
+            aAdd(aColumns, tdash.core.u_jsonColumn("ibsCalc", "IBS na calculadora", "BRL"))
+            aAdd(aColumns, tdash.core.u_jsonColumn("detail", "Detalhe", "text"))
+            jBody["columns"] := aColumns
         else
             aAdd(aColumns, tdash.core.u_jsonColumn("document", "Nota fiscal", "text"))
             aAdd(aColumns, tdash.core.u_jsonColumn("party", "Cliente ou fornecedor", "text"))
@@ -385,6 +412,7 @@ Calcula o valor de um cartão.
 method kpiValue(cId as character, dFrom as date, dTo as date) as numeric class TDashFisApi
     local oRepo   := TDashFisRepository():new() as object
     local aTotals := {} as array
+    local jSum    as json
     local nValue  := 0 as numeric
 
     do case
@@ -406,13 +434,22 @@ method kpiValue(cId as character, dFrom as date, dTo as date) as numeric class T
         case cId == "fis.cancelled"
             nValue := oRepo:cancelled(dFrom, dTo)
         case cId == "fis.tax_burden"
-            nValue := tdash.fis.u_taxBurden(tdash.fis.u_ledgerSum(::ledger(dFrom, dTo)))
+            nValue := tdash.fis.u_taxBurden(::ledger(dFrom, dTo))
         case cId == "fis.ledger_debit"
-            nValue := tdash.fis.u_ledgerTotals(tdash.fis.u_ledgerSum(::ledger(dFrom, dTo)))["debit"]
+            nValue := tdash.fis.u_ledgerPeriodTotals(::ledger(dFrom, dTo))["debit"]
         case cId == "fis.ledger_credit"
-            nValue := tdash.fis.u_ledgerTotals(tdash.fis.u_ledgerSum(::ledger(dFrom, dTo)))["credit"]
+            nValue := tdash.fis.u_ledgerPeriodTotals(::ledger(dFrom, dTo))["credit"]
         case cId == "fis.ledger_balance"
-            nValue := tdash.fis.u_ledgerTotals(tdash.fis.u_ledgerSum(::ledger(dFrom, dTo)))["balance"]
+            nValue := tdash.fis.u_ledgerPeriodTotals(::ledger(dFrom, dTo))["balance"]
+        case cId == "fis.cbs_balance"
+            jSum   := tdash.fis.u_ledgerSum(::ledger(dFrom, dTo))
+            nValue := Round(jSum["cbs_d"] - jSum["cbs_c"], 2)
+        case cId == "fis.ibs_balance"
+            jSum   := tdash.fis.u_ledgerSum(::ledger(dFrom, dTo))
+            nValue := Round(jSum["ibs_d"] - jSum["ibs_c"], 2)
+        case cId == "fis.is_total"
+            jSum   := tdash.fis.u_ledgerSum(::ledger(dFrom, dTo))
+            nValue := Round(jSum["is_d"], 2)
     endCase
 return nValue
 
@@ -435,23 +472,24 @@ method ledgerList(cScope as character, dFrom as date, dTo as date) as json class
     local aItems    := {} as array
     local aBranches := {} as array
     local aSums     := {} as array
+    local nPhase    := tdash.fis.u_reformPhase(dFrom, dTo) as numeric
     local nX        := 0 as numeric
 
     aAdd(aColumns, tdash.core.u_jsonColumn("tax", "Tributo", "text"))
     if cScope == "all"
         aBranches := userBranches()
         for nX := 1 to Len(aBranches)
-            aAdd(aSums, { aBranches[nX][1], tdash.fis.u_ledgerSum(oRepo:ledgerMonths(aBranches[nX][1], dFrom, dTo)) })
+            aAdd(aSums, { aBranches[nX][1], oRepo:ledgerMonths(aBranches[nX][1], dFrom, dTo) })
             aAdd(aColumns, tdash.core.u_jsonColumn("b_" + AllTrim(aBranches[nX][1]), AllTrim(aBranches[nX][1]) + " " + aBranches[nX][2], "BRL"))
         next nX
         aAdd(aColumns, tdash.core.u_jsonColumn("total", "Todas as filiais", "BRL"))
-        aItems := tdash.fis.u_branchLines(aSums)
+        aItems := tdash.fis.u_branchLines(aSums, nPhase)
     else
         aAdd(aColumns, tdash.core.u_jsonColumn("debit", "Débito", "BRL"))
         aAdd(aColumns, tdash.core.u_jsonColumn("credit", "Crédito", "BRL"))
         aAdd(aColumns, tdash.core.u_jsonColumn("balance", "Saldo", "BRL"))
         aAdd(aColumns, tdash.core.u_jsonColumn("status", "Situação", "text"))
-        aItems := tdash.fis.u_ledgerLines(tdash.fis.u_ledgerSum(::ledger(dFrom, dTo)))
+        aItems := tdash.fis.u_ledgerLines(::ledger(dFrom, dTo), nPhase)
     endIf
 
     jBody["columns"] := aColumns
@@ -498,11 +536,16 @@ return {;
     { "fis.by_state",     { "breakdown" },     "Saídas por UF",                         "BRL",   "neutral",      TTL_EST },;
     { "fis.cancelled",    { "kpi", "list" },   "Notas canceladas",                      "COUNT", "down_is_good", TTL_EST },;
     { "fis.tax_burden",     { "kpi" },       "Carga tributária das saídas",             "PCT", "down_is_good", TTL_TAT },;
-    { "fis.ledger_debit",   { "kpi" },       "Débitos de tributos (sem CBS e IBS)",     "BRL", "neutral",      TTL_TAT },;
-    { "fis.ledger_credit",  { "kpi" },       "Créditos de tributos (sem CBS e IBS)",    "BRL", "neutral",      TTL_TAT },;
+    { "fis.ledger_debit",   { "kpi" },       "Débitos de tributos",                     "BRL", "neutral",      TTL_TAT },;
+    { "fis.ledger_credit",  { "kpi" },       "Créditos de tributos",                    "BRL", "neutral",      TTL_TAT },;
     { "fis.ledger_balance", { "kpi" },       "Saldo dos tributos (débito - crédito)",   "BRL", "neutral",      TTL_TAT },;
     { "fis.ledger_trend",   { "series" },    "Débitos x créditos de tributos",          "BRL", "neutral",      TTL_TAT },;
     { "fis.ledger",         { "list" },      "Centralização de débitos e créditos",     "BRL", "neutral",      TTL_TAT },;
     { "fis.top_parties",    { "breakdown" }, "Clientes e fornecedores por tributos",    "BRL", "neutral",      TTL_TAT },;
     { "fis.top_ncm",        { "breakdown" }, "NCM das saídas por tributos",             "BRL", "neutral",      TTL_TAT },;
-    { "fis.by_state_in",    { "breakdown" }, "Entradas por UF",                         "BRL", "neutral",      TTL_EST } }
+    { "fis.by_state_in",    { "breakdown" }, "Entradas por UF",                         "BRL", "neutral",      TTL_EST },;
+    { "fis.cbs_balance",    { "kpi" },           "Saldo de CBS (débito - crédito)",     "BRL", "neutral",      TTL_TAT },;
+    { "fis.ibs_balance",    { "kpi" },           "Saldo de IBS (débito - crédito)",     "BRL", "neutral",      TTL_TAT },;
+    { "fis.is_total",       { "kpi" },           "Imposto Seletivo das saídas",         "BRL", "neutral",      TTL_TAT },;
+    { "fis.cbs_ibs",        { "series" },        "Débito e crédito de CBS e IBS",       "BRL", "neutral",      TTL_TAT },;
+    { "fis.rtc_check",      { "list" },          "Conferência com a calculadora da Receita", "BRL", "neutral", TTL_OP } }

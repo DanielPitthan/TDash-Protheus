@@ -121,7 +121,7 @@ Fontes: `src/pcp/tdash.pcp.api.tlpp`, `tdash.pcp.repository.tlpp`, `tdash.pcp.ti
 
 ## Livros Fiscais — `FIS`
 
-Fontes: `src/fis/tdash.fis.api.tlpp`, `tdash.fis.repository.tlpp`, `tdash.fis.ledger.tlpp`.
+Fontes: `src/fis/tdash.fis.api.tlpp`, `tdash.fis.repository.tlpp`, `tdash.fis.ledger.tlpp`, `tdash.fis.rtc.tlpp`.
 
 | Regra | Onde | Como mudar | Afeta também |
 |---|---|---|---|
@@ -131,8 +131,10 @@ Fontes: `src/fis/tdash.fis.api.tlpp`, `tdash.fis.repository.tlpp`, `tdash.fis.le
 | Centralização: campos de débito e crédito de cada tributo | `TDashFisRepository:ledgerMonths` | Mude o `CASE` do tributo (ex.: outro campo de DIFAL) | Tabela, cartões e série da visão geral |
 | PIS/COFINS: crédito só com CST 50 a 66 | `ledgerMonths` (consulta da SFT) | Mude a faixa de CST | Centralização |
 | ISS retido = `D1_VALISS` das notas com `FT_RECISS = '1'` | `ledgerMonths` (consulta da SD1) | Para usar o contas a pagar, troque por `E2_ISS` | Centralização |
-| CBS e IBS fora do total | `u_ledgerTaxes` (3º elemento `.F.`) em `tdash.fis.ledger.tlpp` | Mude para `.T.` quando CBS/IBS passarem a ser recolhidos | Total, cartões e série |
-| Carga tributária | `u_taxBurden` | Mude a soma ou a base e o teste `test_tdash_fis_ledger` | Cartão da visão geral |
+| CBS, IBS e IS: reconhecidos pelo id TOTVS do tributo (`F2E_IDTRIB`: 000062 CBS, 000060 IBS UF, 000061 IBS Mun, 000063 IS); crédito presumido, monofásico e tributação regular (000064 a 000070) ficam fora. Sem `F2E_IDTRIB`, cai na sigla (`F2D_TRIB` CBS%/IBS%) | `TDashFisRepository:reformSql` | Rode `tools/diagnostico-fiscal-reforma.sql` (R1) e ajuste os ids se o cliente usa outros | Centralização, aba Reforma, conferência |
+| CBS, IBS e IS fora do total até dez/2026 (fase de teste, compensados no PIS/COFINS) e dentro a partir de jan/2027 | `u_reformStart` ("2027-01") e `u_inTotal` em `tdash.fis.ledger.tlpp` | Mude a data em `u_reformStart` e os testes `ledgerLines_ReformFrom2027`, `reformPhase_ByPeriod` | Total, cartões, série e carga tributária |
+| Carga tributária: ICMS + IPI + PIS + COFINS + ISS próprio das saídas, mais CBS + IBS + IS nos meses a partir de jan/2027 | `u_taxBurden` | Mude a soma ou a base e o teste `test_tdash_fis_ledger` | Cartão da visão geral |
+| Conferência: valor do ERP = escriturado (`CJ3_VLTRIB`) quando há CJ3, senão `F2D_VALOR`; tolerância de 1 centavo por item; cClassTrib = `CJ3_CST + CJ3_CCT` | `u_rtcBuild`, `u_rtcCompare` em `tdash.fis.rtc.tlpp` | Mude a tolerância ou a origem do valor e os testes `rtcBuild_Operation`, `rtcCompare_Status` | Lista `fis.rtc_check` |
 | Canceladas pela data de cancelamento, uma por nota | `cancelledFrom` | Para contar pela emissão, troque `F3_DTCANC` | Cartão e lista |
 
 ## Contabilidade — `CTB`
@@ -175,6 +177,7 @@ Fontes: `src/gpe/tdash.gpe.api.tlpp`, `tdash.gpe.repository.tlpp`, `tdash.gpe.ru
 | `MV_TDMINGR` | 5 | RH | Tamanho mínimo de grupo (LGPD) |
 | `MV_TDCATEX` | `A,P` | RH | Categorias fora do quadro |
 | `MV_TDROTEX` | `ADI,131,AUT` | RH | Roteiros fora da folha |
+| `MV_TDRTCURL` | API pública de testes da Receita (`https://piloto-cbs.tributos.gov.br/servico/calculadora-consumo/api/calculadora`) | Fiscal (conferência) | Endereço da calculadora da reforma. Para notas de 2026, prefira a calculadora instalada na rede do cliente: a pública usa alíquota de referência própria nesse ano |
 | `MV_TPHR` (padrão do Protheus) | `C` | Produção | Formato do tempo da SH6 quando o apontamento não tem `H6_TIPOTEM` |
 | `MV_CREDCLI` (padrão do Protheus) | `L` | Financeiro (posição) | Limite de crédito por loja (`L`) ou por cliente (`C`) |
 | Variáveis do Financeiro (`MVABATIM`, `MVPROVIS`, `MVRECANT`, `MVPAGANT`, `MV_CRNEG`, `MV_CPNEG`) | do ambiente | Financeiro | Tipos de título que não são dívida |

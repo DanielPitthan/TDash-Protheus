@@ -5,7 +5,8 @@ namespace tests.fis
 
 /*/{Protheus.doc} test_tdash_fis_ledger
 Testes PROBAT da centralização de débitos e créditos do Fiscal, sem banco.
-Exemplo da regra: ICMS débito 1.000 e crédito 400 = saldo 600 a recolher; CBS e IBS ficam fora do total.
+Exemplo da regra: ICMS débito 1.000 e crédito 400 = saldo 600 a recolher; CBS e IBS ficam fora do total até
+dez/2026 e entram a partir de jan/2027. Também a montagem e a comparação da conferência com a calculadora.
 Execução: appserver.exe -console -consolelog -run=tlpp.probat.run -env={AMBIENTE}
 @type class
 @author TDash
@@ -18,20 +19,201 @@ Class test_tdash_fis_ledger
     @Test('ledgerAccumulate: soma os dias no mês e mantém os meses em ordem')
     Public Method ledgerAccumulate_GroupsByMonth() as Logical
 
-    @Test('ledgerTotals: soma débito e crédito sem CBS e IBS')
+    @Test('ledgerTotals: soma débito e crédito sem CBS e IBS (2026)')
     Public Method ledgerTotals_ExcludesCbsIbs() as Logical
 
+    @Test('ledgerLines: a partir de jan/2027 CBS, IBS e IS entram no total')
+    Public Method ledgerLines_ReformFrom2027() as Logical
+
+    @Test('reformPhase: antes, atravessando e depois da virada de 2027')
+    Public Method reformPhase_ByPeriod() as Logical
+
     @Test('ledgerLines: saldo, situação e linha de total')
-    Public Method ledgerLines_BalanceAndStatus() as Logical
+    Public Method ledgerLines_BalanceAndStatus() as Logical Class test_tdash_fis_ledger
+    local jMonth := tdash.fis.u_ledgerNewRow("2026-10") as json
+    local aLines := {} as array
 
-    @Test('branchLines: saldo por filial e soma das filiais')
-    Public Method branchLines_BalancePerBranch() as Logical
+    jMonth["icms_d"] := 1000
+    jMonth["icms_c"] := 400
+    jMonth["ipi_d"]  := 10
+    jMonth["ipi_c"]  := 50
+    jMonth["cbs_d"]  := 9
+    aLines := tdash.fis.u_ledgerLines({ jMonth }, 0)
 
-    @Test('taxBurden: tributos das saídas sobre o valor contábil das saídas')
-    Public Method taxBurden_Percent() as Logical
+    tlpp.probat.assertEquals(Len(aLines), Len(tdash.fis.u_ledgerTaxes()) + 1)
+    tlpp.probat.assertEquals(aLines[1]["key"], "icms")
+    tlpp.probat.assertEquals(aLines[1]["balance"], 600)
+    tlpp.probat.assertEquals(aLines[1]["status"], "A recolher")
+    tlpp.probat.assertEquals(aLines[4]["key"], "ipi")
+    tlpp.probat.assertEquals(aLines[4]["status"], "Credor")
+    tlpp.probat.assertEquals(aLines[5]["status"], "Zerado")
+    tlpp.probat.assertEquals(aLines[9]["tax"], "CBS (fora do total)")
+    tlpp.probat.assertEquals(aLines[11]["key"], "is")
+    tlpp.probat.assertEquals(aLines[Len(aLines)]["key"], "total")
+    tlpp.probat.assertEquals(aLines[Len(aLines)]["tax"], "Total (sem CBS e IBS)")
+    tlpp.probat.assertEquals(aLines[Len(aLines)]["balance"], 560)
+Return .T.
 
-    @Test('ncmLabel: formata o NCM e trata vazio ou zerado')
-    Public Method ncmLabel_Format() as Logical
+Method ledgerLines_ReformFrom2027() as Logical Class test_tdash_fis_ledger
+    local jDec   := tdash.fis.u_ledgerNewRow("2026-12") as json
+    local jJan   := tdash.fis.u_ledgerNewRow("2027-01") as json
+    local aLines := {} as array
+    local jTotal as json
+
+    // Dezembro/2026: CBS destacada, fora do total. Janeiro/2027: CBS, IBS e IS entram.
+    jDec["icms_d"] := 100
+    jDec["cbs_d"]  := 9
+    jJan["icms_d"] := 100
+    jJan["cbs_d"]  := 88
+    jJan["cbs_c"]  := 30
+    jJan["ibs_d"]  := 1
+    jJan["is_d"]   := 15
+    jTotal := tdash.fis.u_ledgerPeriodTotals({ jDec, jJan })
+    tlpp.probat.assertEquals(jTotal["debit"], 304)
+    tlpp.probat.assertEquals(jTotal["credit"], 30)
+    tlpp.probat.assertEquals(jTotal["balance"], 274)
+
+    aLines := tdash.fis.u_ledgerLines({ jDec, jJan }, 1)
+    tlpp.probat.assertEquals(aLines[9]["tax"], "CBS (no total a partir de jan/2027)")
+    tlpp.probat.assertEquals(aLines[9]["balance"], 67)
+    tlpp.probat.assertEquals(aLines[Len(aLines)]["balance"], 274)
+
+    aLines := tdash.fis.u_ledgerLines({ jJan }, 2)
+    tlpp.probat.assertEquals(aLines[9]["tax"], "CBS")
+    tlpp.probat.assertEquals(aLines[Len(aLines)]["tax"], "Total")
+    tlpp.probat.assertEquals(aLines[Len(aLines)]["balance"], 174)
+Return .T.
+
+Method reformPhase_ByPeriod() as Logical Class test_tdash_fis_ledger
+    tlpp.probat.assertEquals(tdash.fis.u_reformPhase(SToD("20261201"), SToD("20261231")), 0)
+    tlpp.probat.assertEquals(tdash.fis.u_reformPhase(SToD("20261201"), SToD("20270131")), 1)
+    tlpp.probat.assertEquals(tdash.fis.u_reformPhase(SToD("20270101"), SToD("20270131")), 2)
+Return .T.
+
+Method branchLines_BalancePerBranch() as Logical Class test_tdash_fis_ledger
+    local jFirst  := tdash.fis.u_ledgerNewRow("2026-10") as json
+    local jSecond := tdash.fis.u_ledgerNewRow("2026-10") as json
+    local aLines  := {} as array
+
+    jFirst["icms_d"]  := 1000
+    jFirst["icms_c"]  := 400
+    jSecond["icms_d"] := 100
+    jSecond["icms_c"] := 300
+    jSecond["cbs_d"]  := 5
+    aLines := tdash.fis.u_branchLines({ { "1001", { jFirst } }, { "1002", { jSecond } } }, 0)
+
+    tlpp.probat.assertEquals(aLines[1]["b_1001"], 600)
+    tlpp.probat.assertEquals(aLines[1]["b_1002"], -200)
+    tlpp.probat.assertEquals(aLines[1]["total"], 400)
+    tlpp.probat.assertEquals(aLines[9]["total"], 5)
+    tlpp.probat.assertEquals(aLines[Len(aLines)]["key"], "total")
+    tlpp.probat.assertEquals(aLines[Len(aLines)]["total"], 400)
+Return .T.
+
+Method taxBurden_Percent() as Logical Class test_tdash_fis_ledger
+    local jMonth := tdash.fis.u_ledgerNewRow("2026-10") as json
+    local jJan   := tdash.fis.u_ledgerNewRow("2027-01") as json
+
+    tlpp.probat.assertEquals(tdash.fis.u_taxBurden({ jMonth }), 0)
+
+    jMonth["icms_d"]   := 120
+    jMonth["ipi_d"]    := 10
+    jMonth["pis_d"]    := 16.5
+    jMonth["cofins_d"] := 76
+    jMonth["iss_d"]    := 2
+    jMonth["icms_c"]   := 500
+    jMonth["cbs_d"]    := 9
+    jMonth["outValue"] := 1000
+    tlpp.probat.assertEquals(tdash.fis.u_taxBurden({ jMonth }), 22.45)
+
+    // 2027: CBS, IBS e IS entram na carga
+    jJan["icms_d"]   := 120
+    jJan["cbs_d"]    := 88
+    jJan["ibs_d"]    := 1
+    jJan["is_d"]     := 11
+    jJan["outValue"] := 1000
+    tlpp.probat.assertEquals(tdash.fis.u_taxBurden({ jJan }), 22)
+Return .T.
+
+Method rtcBuild_Operation() as Logical Class test_tdash_fis_ledger
+    local aRows  := {} as array
+    local jBuild as json
+    local jItem  as json
+
+    aAdd(aRows, rtcRow("01", "000062", 1000, 8.8, 88, "000", "001"))
+    aAdd(aRows, rtcRow("01", "000060", 1000, 0.05, 0.5, "000", "001"))
+    aAdd(aRows, rtcRow("01", "000061", 1000, 0.05, 0.5, "000", "001"))
+    jBuild := tdash.fis.u_rtcBuild(aRows, "20270110", 3550308, "SP")
+
+    tlpp.probat.assertEquals(jBuild["error"], "")
+    tlpp.probat.assertEquals(jBuild["operation"]["dhFatoGerador"], "2027-01-10T12:00:00-03:00")
+    tlpp.probat.assertEquals(Len(jBuild["operation"]["itens"]), 1)
+    jItem := jBuild["operation"]["itens"][1]
+    tlpp.probat.assertEquals(jItem["cClassTrib"], "000001")
+    tlpp.probat.assertEquals(jItem["aliquotasNominais"]["cbs"], 8.8)
+    tlpp.probat.assertEquals(jItem["aliquotasNominais"]["ibsMunicipal"], 0.05)
+    tlpp.probat.assertEquals(jBuild["erp"]["cbs"], 88)
+
+    // Em 2026 a calculadora proíbe as alíquotas nominais
+    jBuild := tdash.fis.u_rtcBuild(aRows, "20261210", 3550308, "SP")
+    tlpp.probat.assertEquals(jBuild["operation"]["itens"][1]:hasProperty("aliquotasNominais"), .F.)
+
+    // Item sem classificação tributária na escrituração
+    aRows[1]["cct"] := ""
+    aRows[2]["cct"] := ""
+    aRows[3]["cct"] := ""
+    jBuild := tdash.fis.u_rtcBuild(aRows, "20270110", 3550308, "SP")
+    tlpp.probat.assertEquals(Empty(jBuild["error"]), .F.)
+Return .T.
+
+Method rtcCompare_Status() as Logical Class test_tdash_fis_ledger
+    local aRows  := {} as array
+    local jBuild as json
+    local jResp  := jsonObject():new() as json
+    local jCheck as json
+
+    aAdd(aRows, rtcRow("01", "000062", 1000, 8.8, 88, "000", "001"))
+    aAdd(aRows, rtcRow("01", "000060", 1000, 0.05, 0.5, "000", "001"))
+    aAdd(aRows, rtcRow("01", "000061", 1000, 0.05, 0.5, "000", "001"))
+    jBuild := tdash.fis.u_rtcBuild(aRows, "20270110", 3550308, "SP")
+
+    jResp:fromJson('{"objetos":[{"nObj":1,"estadoItem":"CALCULO_SIMULADO","tribCalc":{"IBSCBS":{"gIBSCBS":{"gCBS":{"pCBS":"8.80","vCBS":"88.00"}}}}}],' + ;
+        '"total":{"tribCalc":{"IBSCBSTot":{"gIBS":{"gIBSUF":{"vIBSUF":"0.50"},"gIBSMun":{"vIBSMun":"0.50"}},"gCBS":{"vCBS":"88.00"}}}}}')
+    jCheck := tdash.fis.u_rtcCompare(jBuild, jResp)
+    tlpp.probat.assertEquals(jCheck["status"], "Confere")
+    tlpp.probat.assertEquals(jCheck["ibs"], 1)
+
+    jResp:fromJson('{"objetos":[{"nObj":1,"estadoItem":"CALCULO_SIMULADO","tribCalc":{"IBSCBS":{"gIBSCBS":{"gCBS":{"pCBS":"8.80","vCBS":"35.20"}}}}}],' + ;
+        '"total":{"tribCalc":{"IBSCBSTot":{"gIBS":{"gIBSUF":{"vIBSUF":"0.20"},"gIBSMun":{"vIBSMun":"0.20"}},"gCBS":{"vCBS":"35.20"}}}}}')
+    tlpp.probat.assertEquals(tdash.fis.u_rtcCompare(jBuild, jResp)["status"], "Diverge")
+
+    jResp:fromJson('{"objetos":[{"nObj":1,"estadoItem":"INCONSISTENCIA_ENTRADA","erros":[{"code":"REG-011","detail":"NCM nao vinculada"}]}],"total":{}}')
+    jCheck := tdash.fis.u_rtcCompare(jBuild, jResp)
+    tlpp.probat.assertEquals(jCheck["status"], "Inconsistência")
+    tlpp.probat.assertEquals(jCheck["detail"], "Item 1: REG-011 NCM nao vinculada")
+Return .T.
+
+Static Function rtcRow(cItem as character, cId as character, nBase as numeric, nRate as numeric, nValue as numeric, cCst as character, cCct as character) as json
+    local jRow := jsonObject():new() as json
+
+    jRow["item"]     := cItem
+    jRow["ncm"]      := "32074010"
+    jRow["qty"]      := 10
+    jRow["unit"]     := "KG"
+    jRow["f2dId"]    := cItem + cId
+    jRow["idTrib"]   := cId
+    jRow["base"]     := nBase
+    jRow["rate"]     := nRate
+    jRow["value"]    := nValue
+    jRow["cst"]      := cCst
+    jRow["cct"]      := cCct
+    jRow["booked"]   := nValue
+    jRow["hasCj3"]   := .T.
+    jRow["origRate"] := 0
+    jRow["redPct"]   := 0
+return jRow
+
+Method ncmLabel_Format() as Logical
 EndClass
 
 Method New() as Object Class test_tdash_fis_ledger

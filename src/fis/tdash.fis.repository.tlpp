@@ -28,6 +28,8 @@ class TDashFisRepository
     public method ledgerMonths(cFil as character, dFrom as date, dTo as date) as array
     public method topParties(dFrom as date, dTo as date, nTop as numeric) as array
     public method topNcm(dFrom as date, dTo as date) as array
+    public method rtcDocuments(dFrom as date, dTo as date, nPage as numeric, nPageSize as numeric) as json
+    public method rtcItems(cDoc as character, cSerie as character, cClient as character, cStore as character) as array
 
     private method taxSql(cTax as character, lByDay as logical) as character
     private method taxTable(cTax as character) as character
@@ -341,8 +343,11 @@ Débitos e créditos de todos os tributos por mês, de uma filial (centralizaç�
 - ISS próprio: ISS das notas de serviço de saída (F3_VALICM com F3_TIPO = 'S');
 - PIS e COFINS: livro por item (SFT); débito nas saídas, crédito nas entradas com CST 50 a 66;
 - ISS retido: D1_VALISS das notas de entrada com ISS retido no livro (FT_RECISS = '1');
-- CBS e IBS: tributos genéricos (F2D + regra F2B), débito nas saídas (SD2) e crédito nas entradas (SD1). Sem as
-  tabelas da reforma no dicionário, ficam zerados.
+- CBS, IBS e Imposto Seletivo: tributos genéricos do Configurador de Tributos (F2D), débito nas saídas (SD2) e
+  crédito nas entradas (SD1). O tributo é identificado pelo ID TOTVS do cadastro (F2E_IDTRIB): 000060 IBS UF,
+  000061 IBS município, 000062 CBS e 000063 IS, os mesmos ids que o XML da NF-e usa
+  (backoffice.fiscal.tss.xml.tlpp). CBS/IBS regular (gTribRegular), crédito presumido e monofásico têm outros ids e
+  ficam fora. Sem as tabelas da reforma no dicionário, ficam zerados.
 Notas canceladas ficam fora. O mês é o da entrada/saída no livro (notas de entrada pela digitação).
 @type method
 @author TDash
@@ -423,21 +428,24 @@ method ledgerMonths(cFil as character, dFrom as date, dTo as date) as array clas
     oQuery:setString(4, FWxFilial("SFT", cFil))
     ::readLedger(oQuery, { "iss_ret_d" }, aMonths)
 
-    // CBS e IBS (reforma tributária)
-    if AliasInDic("F2D") .and. AliasInDic("F2B")
+    // CBS, IBS e Imposto Seletivo (reforma tributária)
+    if AliasInDic("F2D") .and. AliasInDic("F2E")
         oQuery := tdash.core.TDashQuery():new(::reformSql("SD2", "D2", "D2_EMISSAO", "D2_IDTRIB", "_D"))
         ::bindReform(oQuery, "SD2", cFil, dFrom, dTo)
-        ::readLedger(oQuery, { "cbs_d", "ibs_d" }, aMonths)
+        ::readLedger(oQuery, { "cbs_d", "ibs_d", "is_d" }, aMonths)
 
         oQuery := tdash.core.TDashQuery():new(::reformSql("SD1", "D1", "D1_DTDIGIT", "D1_IDTRIB", "_C"))
         ::bindReform(oQuery, "SD1", cFil, dFrom, dTo)
-        ::readLedger(oQuery, { "cbs_c", "ibs_c" }, aMonths)
+        ::readLedger(oQuery, { "cbs_c", "ibs_c", "is_c" }, aMonths)
     endIf
 return aMonths
 
 /*/{Protheus.doc} reformSql
-Consulta de CBS e IBS por dia de uma tabela de itens (SD2 saídas ou SD1 entradas), pela regra tributária (F2B_TRIB
-começando com CBS ou IBS). Binds: filial F2B, filial do item, data inicial, data final, filial F2D.
+Consulta de CBS, IBS e Imposto Seletivo por dia de uma tabela de itens (SD2 saídas ou SD1 entradas). O tributo vem
+do cadastro (F2E, pela sigla F2D_TRIB) e é classificado pelo ID TOTVS (F2E_IDTRIB): 000062 CBS, 000060 + 000061
+IBS (UF + município) e 000063 IS. Cadastro sem ID TOTVS cai na sigla (CBS..., IBS...), como antes.
+Valor: F2D_VALOR (valor calculado do tributo). Binds: filial F2E, filial do item, data inicial, data final,
+filial F2D.
 @type method
 @author TDash
 @since 27/10/2026
@@ -452,11 +460,14 @@ method reformSql(cTable as character, cAlias as character, cDate as character, c
     local cQry := "" as character
 
     cQry := " SELECT " + cAlias + "." + cDate + " DIA, "
-    cQry += " SUM(CASE WHEN F2B.F2B_TRIB LIKE 'CBS%' THEN F2D.F2D_VALOR ELSE 0 END) CBS" + cSuffix + ", "
-    cQry += " SUM(CASE WHEN F2B.F2B_TRIB LIKE 'IBS%' THEN F2D.F2D_VALOR ELSE 0 END) IBS" + cSuffix + " "
+    cQry += " SUM(CASE WHEN F2E.F2E_IDTRIB = '000062' "
+    cQry += "   OR (F2E.F2E_IDTRIB = ' ' AND F2D.F2D_TRIB LIKE 'CBS%') THEN F2D.F2D_VALOR ELSE 0 END) CBS" + cSuffix + ", "
+    cQry += " SUM(CASE WHEN F2E.F2E_IDTRIB IN ('000060', '000061') "
+    cQry += "   OR (F2E.F2E_IDTRIB = ' ' AND F2D.F2D_TRIB LIKE 'IBS%') THEN F2D.F2D_VALOR ELSE 0 END) IBS" + cSuffix + ", "
+    cQry += " SUM(CASE WHEN F2E.F2E_IDTRIB = '000063' THEN F2D.F2D_VALOR ELSE 0 END) IS" + cSuffix + " "
     cQry += " FROM " + RetSqlName("F2D") + " F2D "
-    cQry += " INNER JOIN " + RetSqlName("F2B") + " F2B ON F2B.F2B_FILIAL = ? AND F2B.F2B_ID = F2D.F2D_IDCAD "
-    cQry += "   AND F2B.D_E_L_E_T_ = ' ' "
+    cQry += " INNER JOIN " + RetSqlName("F2E") + " F2E ON F2E.F2E_FILIAL = ? AND F2E.F2E_TRIB = F2D.F2D_TRIB "
+    cQry += "   AND F2E.D_E_L_E_T_ = ' ' "
     cQry += " INNER JOIN " + RetSqlName(cTable) + " " + cAlias + " ON " + cAlias + "." + cAlias + "_FILIAL = ? "
     cQry += "   AND " + cAlias + "." + cIdTrib + " = F2D.F2D_IDREL AND " + cAlias + "." + cDate + " BETWEEN ? AND ? "
     cQry += "   AND " + cAlias + ".D_E_L_E_T_ = ' ' "
@@ -474,7 +485,7 @@ Binds de reformSql.
 @since 27/10/2026
 /*/
 method bindReform(oQuery as object, cTable as character, cFil as character, dFrom as date, dTo as date) class TDashFisRepository
-    oQuery:setString(1, FWxFilial("F2B", cFil))
+    oQuery:setString(1, FWxFilial("F2E", cFil))
     oQuery:setString(2, FWxFilial(cTable, cFil))
     oQuery:setString(3, DToS(dFrom))
     oQuery:setString(4, DToS(dTo))
@@ -610,6 +621,175 @@ method topNcm(dFrom as date, dTo as date) as array class TDashFisRepository
     endIf
 return aRows
 
+/*/{Protheus.doc} rtcDocuments
+Notas de saída do período com CBS ou IBS calculados pelo Configurador de Tributos (F2D ligada ao item da SD2 e
+cadastro F2E com ID TOTVS 000060, 000061 ou 000062), da mais recente para a mais antiga, paginadas. Base da
+conferência com a calculadora da Receita Federal (fis.rtc_check).
+@type method
+@author TDash
+@since 20/12/2026
+@param dFrom, date, início (D2_EMISSAO)
+@param dTo, date, fim
+@param nPage, numeric, página (a partir de 1)
+@param nPageSize, numeric, notas por página
+@return json, { items: [ { doc, serie, client, store, issue } ], total, hasNext }
+/*/
+method rtcDocuments(dFrom as date, dTo as date, nPage as numeric, nPageSize as numeric) as json class TDashFisRepository
+    local jResult := jsonObject():new() as json
+    local jItem   as json
+    local aItems  := {} as array
+    local cFrom   := "" as character
+    local cQry    := "" as character
+    local cAlias  := "" as character
+    local nTotal  := 0 as numeric
+    local oQuery  as object
+
+    jResult["items"]   := aItems
+    jResult["total"]   := 0
+    jResult["hasNext"] := .F.
+    if !AliasInDic("F2D") .or. !AliasInDic("F2E")
+        return jResult
+    endIf
+
+    cFrom := " FROM " + RetSqlName("SD2") + " D2 "
+    cFrom += " WHERE D2.D2_FILIAL = ? "
+    cFrom += " AND D2.D2_EMISSAO BETWEEN ? AND ? "
+    cFrom += " AND D2.D_E_L_E_T_ = ' ' "
+    cFrom += " AND EXISTS ( SELECT 1 FROM " + RetSqlName("F2D") + " F2D "
+    cFrom += "   INNER JOIN " + RetSqlName("F2E") + " F2E ON F2E.F2E_FILIAL = ? AND F2E.F2E_TRIB = F2D.F2D_TRIB "
+    cFrom += "     AND F2E.F2E_IDTRIB IN ('000060', '000061', '000062') AND F2E.D_E_L_E_T_ = ' ' "
+    cFrom += "   WHERE F2D.F2D_FILIAL = ? AND F2D.F2D_TABELA = 'SD2' AND F2D.F2D_IDREL = D2.D2_IDTRIB "
+    cFrom += "   AND F2D.F2D_DTEXCL = ' ' AND F2D.D_E_L_E_T_ = ' ' ) "
+
+    // Quantidade de notas
+    cQry := " SELECT COUNT(*) TOTAL FROM ( SELECT D2.D2_DOC, D2.D2_SERIE, D2.D2_CLIENTE, D2.D2_LOJA " + cFrom
+    cQry += " GROUP BY D2.D2_DOC, D2.D2_SERIE, D2.D2_CLIENTE, D2.D2_LOJA ) NOTAS "
+    oQuery := tdash.core.TDashQuery():new(cQry)
+    bindRtc(oQuery, dFrom, dTo)
+    if oQuery:open()
+        nTotal := ::numberOf(oQuery:getAlias(), "TOTAL")
+        oQuery:close()
+    endIf
+
+    cQry := " SELECT D2.D2_DOC DOC, D2.D2_SERIE SERIE, D2.D2_CLIENTE CLIENTE, D2.D2_LOJA LOJA, MAX(D2.D2_EMISSAO) EMISSAO "
+    cQry += cFrom
+    cQry += " GROUP BY D2.D2_DOC, D2.D2_SERIE, D2.D2_CLIENTE, D2.D2_LOJA "
+    cQry += " ORDER BY MAX(D2.D2_EMISSAO) DESC, D2.D2_DOC DESC "
+    oQuery := tdash.core.TDashQuery():new(cQry)
+    bindRtc(oQuery, dFrom, dTo)
+    if oQuery:open()
+        cAlias := oQuery:getAlias()
+        (cAlias)->(DbSkip((nPage - 1) * nPageSize))
+        while !(cAlias)->(Eof()) .and. Len(aItems) < nPageSize
+            jItem := jsonObject():new()
+            jItem["doc"]    := (cAlias)->DOC
+            jItem["serie"]  := (cAlias)->SERIE
+            jItem["client"] := (cAlias)->CLIENTE
+            jItem["store"]  := (cAlias)->LOJA
+            jItem["issue"]  := (cAlias)->EMISSAO
+            aAdd(aItems, jItem)
+            (cAlias)->(DbSkip())
+        endDo
+        oQuery:close()
+    endIf
+
+    jResult["items"]   := aItems
+    jResult["total"]   := nTotal
+    jResult["hasNext"] := (nPage * nPageSize) < nTotal
+return jResult
+
+/*/{Protheus.doc} rtcItems
+Tributos da reforma (IBS UF, IBS município e CBS) de cada item de uma nota de saída, uma linha por tributo do
+item: NCM, quantidade, unidade, base, alíquota e valor calculados (F2D) e a escrituração (CJ3: CST, código da
+classificação tributária, valor tributado, alíquota original e % de redução). O cClassTrib do XML é CJ3_CST +
+CJ3_CCT. Sem a CJ3 (ou sem CJ3_CCT) no dicionário, CST e classificação vêm vazios.
+@type method
+@author TDash
+@since 20/12/2026
+@param cDoc, character, D2_DOC
+@param cSerie, character, D2_SERIE
+@param cClient, character, D2_CLIENTE
+@param cStore, character, D2_LOJA
+@return array, linhas (json) { item, ncm, qty, unit, f2dId, idTrib, base, rate, value, cst, cct, booked, origRate, redPct }
+/*/
+method rtcItems(cDoc as character, cSerie as character, cClient as character, cStore as character) as array class TDashFisRepository
+    local aRows  := {} as array
+    local jRow   as json
+    local cQry   := "" as character
+    local cAlias := "" as character
+    local lCj3   := AliasInDic("CJ3") .and. Len(FWSX3Util():GetFieldStruct("CJ3_CCT")) > 0 as logical
+    local oQuery as object
+
+    cQry := " SELECT D2.D2_ITEM ITEM, D2.D2_QUANT QUANT, D2.D2_UM UM, B1.B1_POSIPI NCM, "
+    cQry += " F2D.F2D_ID F2DID, F2E.F2E_IDTRIB IDTRIB, F2D.F2D_BASE BASE, F2D.F2D_ALIQ ALIQ, F2D.F2D_VALOR VALOR, "
+    if lCj3
+        cQry += " CJ3.CJ3_CST CST, CJ3.CJ3_CCT CCT, CJ3.CJ3_VLTRIB VLTRIB, CJ3.CJ3_ALIQOR ALIQOR, CJ3.CJ3_PREDAL PREDAL, "
+        cQry += " CASE WHEN CJ3.CJ3_IDF2D IS NULL THEN 0 ELSE 1 END TEMCJ3 "
+    else
+        cQry += " ' ' CST, ' ' CCT, 0 VLTRIB, 0 ALIQOR, 0 PREDAL, 0 TEMCJ3 "
+    endIf
+    cQry += " FROM " + RetSqlName("SD2") + " D2 "
+    cQry += " INNER JOIN " + RetSqlName("F2D") + " F2D ON F2D.F2D_FILIAL = ? AND F2D.F2D_TABELA = 'SD2' "
+    cQry += "   AND F2D.F2D_IDREL = D2.D2_IDTRIB AND F2D.F2D_DTEXCL = ' ' AND F2D.D_E_L_E_T_ = ' ' "
+    cQry += " INNER JOIN " + RetSqlName("F2E") + " F2E ON F2E.F2E_FILIAL = ? AND F2E.F2E_TRIB = F2D.F2D_TRIB "
+    cQry += "   AND F2E.F2E_IDTRIB IN ('000060', '000061', '000062') AND F2E.D_E_L_E_T_ = ' ' "
+    cQry += " LEFT JOIN " + RetSqlName("SB1") + " B1 ON B1.B1_FILIAL = ? AND B1.B1_COD = D2.D2_COD AND B1.D_E_L_E_T_ = ' ' "
+    if lCj3
+        cQry += " LEFT JOIN " + RetSqlName("CJ3") + " CJ3 ON CJ3.CJ3_FILIAL = ? AND CJ3.CJ3_IDF2D = F2D.F2D_ID "
+        cQry += "   AND CJ3.CJ3_DTEXCL = ' ' AND CJ3.D_E_L_E_T_ = ' ' "
+    endIf
+    cQry += " WHERE D2.D2_FILIAL = ? AND D2.D2_DOC = ? AND D2.D2_SERIE = ? AND D2.D2_CLIENTE = ? AND D2.D2_LOJA = ? "
+    cQry += " AND D2.D_E_L_E_T_ = ' ' "
+    cQry += " ORDER BY D2.D2_ITEM, F2E.F2E_IDTRIB "
+
+    oQuery := tdash.core.TDashQuery():new(cQry)
+    oQuery:setString(1, FWxFilial("F2D"))
+    oQuery:setString(2, FWxFilial("F2E"))
+    oQuery:setString(3, FWxFilial("SB1"))
+    if lCj3
+        oQuery:setString(4, FWxFilial("CJ3"))
+        oQuery:setString(5, FWxFilial("SD2"))
+        oQuery:setString(6, cDoc)
+        oQuery:setString(7, cSerie)
+        oQuery:setString(8, cClient)
+        oQuery:setString(9, cStore)
+    else
+        oQuery:setString(4, FWxFilial("SD2"))
+        oQuery:setString(5, cDoc)
+        oQuery:setString(6, cSerie)
+        oQuery:setString(7, cClient)
+        oQuery:setString(8, cStore)
+    endIf
+
+    if oQuery:open()
+        cAlias := oQuery:getAlias()
+        while !(cAlias)->(Eof())
+            // Mais de uma escrituração do mesmo tributo: vale a primeira
+            if AScan(aRows, {|x| x["f2dId"] == (cAlias)->F2DID}) == 0
+                jRow := jsonObject():new()
+                jRow["item"]     := AllTrim((cAlias)->ITEM)
+                jRow["ncm"]      := AllTrim((cAlias)->NCM)
+                jRow["qty"]      := (cAlias)->QUANT
+                jRow["unit"]     := AllTrim((cAlias)->UM)
+                jRow["f2dId"]    := (cAlias)->F2DID
+                jRow["idTrib"]   := AllTrim((cAlias)->IDTRIB)
+                jRow["base"]     := (cAlias)->BASE
+                jRow["rate"]     := (cAlias)->ALIQ
+                jRow["value"]    := (cAlias)->VALOR
+                jRow["cst"]      := AllTrim((cAlias)->CST)
+                jRow["cct"]      := AllTrim((cAlias)->CCT)
+                jRow["booked"]   := (cAlias)->VLTRIB
+                jRow["hasCj3"]   := (cAlias)->TEMCJ3 == 1
+                jRow["origRate"] := (cAlias)->ALIQOR
+                jRow["redPct"]   := (cAlias)->PREDAL
+                aAdd(aRows, jRow)
+            endIf
+            (cAlias)->(DbSkip())
+        endDo
+        oQuery:close()
+    endIf
+return aRows
+
 /*/{Protheus.doc} taxSql
 Consulta de débito e crédito de um imposto (3 binds: filial, data inicial, data final).
 ICMS e IPI vêm da SF3 (sem notas de serviço); PIS e COFINS somados vêm da SFT pelo tipo de movimento.
@@ -730,3 +910,17 @@ method numberOf(cAlias as character, cField as character) as numeric class TDash
         endIf
     endIf
 return nValue
+
+/*/{Protheus.doc} bindRtc
+Binds das consultas de rtcDocuments: filial SD2, data inicial, data final, filial F2E, filial F2D.
+@type static function
+@author TDash
+@since 20/12/2026
+/*/
+Static Function bindRtc(oQuery as object, dFrom as date, dTo as date)
+    oQuery:setString(1, FWxFilial("SD2"))
+    oQuery:setString(2, DToS(dFrom))
+    oQuery:setString(3, DToS(dTo))
+    oQuery:setString(4, FWxFilial("F2E"))
+    oQuery:setString(5, FWxFilial("F2D"))
+return

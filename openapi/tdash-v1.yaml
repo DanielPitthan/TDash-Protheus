@@ -240,7 +240,8 @@ paths:
       tags: [modules]
       summary: Lista paginada para detalhamento
       description: |
-        dateFrom/dateTo só valem para listas de período (fis.cancelled, fis.ledger). ctb.view_lines exige view.
+        dateFrom/dateTo só valem para listas de período (fis.cancelled, fis.ledger, fis.rtc_check). ctb.view_lines exige view.
+        fis.rtc_check confere as notas na calculadora da reforma tributária (até 20 notas por página).
         fis.ledger aceita scope=branch (padrão, filial do app) ou scope=all (todas as filiais liberadas ao usuário,
         uma coluna b_<filial> por filial) e devolve sempre uma página só.
         Não existe lista de pessoas no RH.
