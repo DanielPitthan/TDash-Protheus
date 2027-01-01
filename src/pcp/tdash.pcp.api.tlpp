@@ -117,6 +117,10 @@ method getKpis() class TDashPcpApi
             aDef     := tdash.core.u_findIndicator(pcpCatalog(), aIds[nX], "kpi")
             nValue   := ::kpiValue(aDef[1], oPeriod:dFrom, oPeriod:dTo)
             lCompare := oPeriod:hasCompare() .and. aDef[1] <> "pcp.po_open" .and. aDef[1] <> "pcp.po_late"
+            // O plano do período em andamento inclui entregas futuras: não se compara com um plano já encerrado
+            if aDef[1] == "pcp.plan_attainment" .and. oPeriod:isRunning()
+                lCompare := .F.
+            endIf
             nPrev    := 0
             if lCompare
                 nPrev := ::kpiValue(aDef[1], oPeriod:compareFrom(), oPeriod:compareTo())

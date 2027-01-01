@@ -49,6 +49,24 @@ Class test_tdash_core
 
     @Test('TDashPeriod: datas invertidas ou compare inválido são recusados')
     Public Method period_InvalidInput_ReturnsError() as Logical
+
+    @Test('TDashPeriod: mês em andamento compara até o mesmo dia do mês anterior')
+    Public Method period_RunningMonth_ComparesSameDays() as Logical
+
+    @Test('TDashPeriod: mês anterior mais curto termina no último dia dele')
+    Public Method period_RunningMonth_ShorterPrevious() as Logical
+
+    @Test('TDashPeriod: mês encerrado compara com o mês anterior inteiro')
+    Public Method period_ClosedMonth_ComparesWholeMonth() as Logical
+
+    @Test('TDashPeriod: ano em andamento compara até o mesmo dia do ano anterior')
+    Public Method period_RunningYear_ComparesSameDays() as Logical
+
+    @Test('TDashPeriod: um dia só, mesmo sendo dia 1, compara com a véspera')
+    Public Method period_FirstDayOfMonth_ComparesPreviousDay() as Logical
+
+    @Test('TDashPeriod: compareFullTo ignora o dia de hoje')
+    Public Method period_CompareFullTo_ReturnsWholePeriod() as Logical
 EndClass
 
 Method New() as Object Class test_tdash_core
@@ -139,4 +157,61 @@ Method period_InvalidInput_ReturnsError() as Logical Class test_tdash_core
 
     tlpp.probat.assertEquals(oPeriod:fromQuery("20261020", "20261001", "", SToD("20261020")), .F.)
     tlpp.probat.assertEquals(oPeriod:fromQuery("20261001", "20261020", "week", SToD("20261020")), .F.)
+Return .T.
+
+Method period_RunningMonth_ComparesSameDays() as Logical Class test_tdash_core
+    Local oPeriod := tdash.core.TDashPeriod():New() as Object
+
+    tlpp.probat.assertEquals(oPeriod:fromQuery("20270101", "20270131", "prev", SToD("20270105")), .T.)
+    tlpp.probat.assertEquals(DToS(oPeriod:compareFrom()), "20261201")
+    tlpp.probat.assertEquals(DToS(oPeriod:compareTo()), "20261205")
+Return .T.
+
+Method period_RunningMonth_ShorterPrevious() as Logical Class test_tdash_core
+    Local oPeriod := tdash.core.TDashPeriod():New() as Object
+
+    tlpp.probat.assertEquals(oPeriod:fromQuery("20270301", "20270331", "prev", SToD("20270330")), .T.)
+    tlpp.probat.assertEquals(DToS(oPeriod:compareFrom()), "20270201")
+    tlpp.probat.assertEquals(DToS(oPeriod:compareTo()), "20270228")
+Return .T.
+
+Method period_ClosedMonth_ComparesWholeMonth() as Logical Class test_tdash_core
+    Local oPeriod := tdash.core.TDashPeriod():New() as Object
+
+    tlpp.probat.assertEquals(oPeriod:fromQuery("20261001", "20261031", "prev", SToD("20270105")), .T.)
+    tlpp.probat.assertEquals(DToS(oPeriod:compareFrom()), "20260901")
+    tlpp.probat.assertEquals(DToS(oPeriod:compareTo()), "20260930")
+
+    tlpp.probat.assertEquals(oPeriod:fromQuery("20270201", "20270228", "prev", SToD("20270228")), .T.)
+    tlpp.probat.assertEquals(DToS(oPeriod:compareFrom()), "20270101")
+    tlpp.probat.assertEquals(DToS(oPeriod:compareTo()), "20270131")
+Return .T.
+
+Method period_RunningYear_ComparesSameDays() as Logical Class test_tdash_core
+    Local oPeriod := tdash.core.TDashPeriod():New() as Object
+
+    tlpp.probat.assertEquals(oPeriod:fromQuery("20270101", "20271231", "prev", SToD("20270105")), .T.)
+    tlpp.probat.assertEquals(DToS(oPeriod:compareFrom()), "20260101")
+    tlpp.probat.assertEquals(DToS(oPeriod:compareTo()), "20260105")
+
+    tlpp.probat.assertEquals(oPeriod:fromQuery("20270101", "20271231", "yoy", SToD("20270105")), .T.)
+    tlpp.probat.assertEquals(DToS(oPeriod:compareFrom()), "20260101")
+    tlpp.probat.assertEquals(DToS(oPeriod:compareTo()), "20260105")
+Return .T.
+
+Method period_FirstDayOfMonth_ComparesPreviousDay() as Logical Class test_tdash_core
+    Local oPeriod := tdash.core.TDashPeriod():New() as Object
+
+    tlpp.probat.assertEquals(oPeriod:fromQuery("20270101", "20270101", "prev", SToD("20270101")), .T.)
+    tlpp.probat.assertEquals(DToS(oPeriod:compareFrom()), "20261231")
+    tlpp.probat.assertEquals(DToS(oPeriod:compareTo()), "20261231")
+Return .T.
+
+Method period_CompareFullTo_ReturnsWholePeriod() as Logical Class test_tdash_core
+    Local oPeriod := tdash.core.TDashPeriod():New() as Object
+
+    tlpp.probat.assertEquals(oPeriod:fromQuery("20270101", "20270131", "prev", SToD("20270105")), .T.)
+    tlpp.probat.assertEquals(oPeriod:isRunning(), .T.)
+    tlpp.probat.assertEquals(DToS(oPeriod:effectiveTo()), "20270105")
+    tlpp.probat.assertEquals(DToS(oPeriod:compareFullTo()), "20261231")
 Return .T.

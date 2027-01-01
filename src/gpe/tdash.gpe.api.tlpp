@@ -322,7 +322,7 @@ method getBreakdown() class TDashGpeApi
                 aGroups := tdash.gpe.u_lgpdGroups(aRows, nMin, 0)
             case cId == "gpe.absenteeism"
                 cUnit   := "DAYS"
-                aRows   := absenceRows(oRepo:absences(oPeriod:dFrom, oPeriod:dTo), oPeriod:dFrom, oPeriod:dTo)
+                aRows   := absenceRows(oRepo:absences(oPeriod:dFrom, oPeriod:effectiveTo()), oPeriod:dFrom, oPeriod:effectiveTo())
                 aGroups := tdash.gpe.u_lgpdGroups(aRows, nMin, nTop)
             otherwise // gpe.payroll_by_cc
                 aMonths := tdash.gpe.u_payrollMonths(Left(DToS(oPeriod:dFrom), 6), Left(DToS(oPeriod:dTo), 6), ;
@@ -439,7 +439,8 @@ method kpi(aDef as array, oPeriod as object, oRepo as object, aCodes as array, n
             endIf
         case cId == "gpe.absenteeism"
             lHidden := oRepo:headcount(oPeriod:dTo) < nMin
-            nValue  := absenteeism(oRepo, oPeriod:dFrom, oPeriod:dTo)
+            // Até hoje: dias que ainda não aconteceram não entram nem nas ausências nem no divisor
+            nValue  := absenteeism(oRepo, oPeriod:dFrom, oPeriod:effectiveTo())
             if lCompare
                 nPrev := absenteeism(oRepo, oPeriod:compareFrom(), oPeriod:compareTo())
             endIf

@@ -77,6 +77,7 @@ Cartão de KPI. Com nPrevious informado (lCompare = .T.), monta a comparação e
 User Function kpiItem(aDef as array, nValue as numeric, lCompare as logical, cMode as character, nPrevious as numeric, cTimestamp as character) as json
     local jItem    := jsonObject():new() as json
     local jCompare as json
+    local aScope   := tdash.core.u_kpiScope(aDef[1]) as array
 
     jItem["id"]          := aDef[1]
     jItem["title"]       := aDef[3]
@@ -97,6 +98,11 @@ User Function kpiItem(aDef as array, nValue as numeric, lCompare as logical, cMo
             jCompare["deltaPct"] := Nil
         endIf
         jItem["compare"] := jCompare
+    endIf
+
+    // Só nos cartões que o app pode somar entre filiais
+    if Len(aScope) > 0
+        jItem["scope"] := aScope
     endIf
 return jItem
 

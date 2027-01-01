@@ -135,6 +135,7 @@ method getKpis() class TDashFatApi
     local nTtl     := TTL_EST as numeric
     local nValue   := 0 as numeric
     local nPrev    := 0 as numeric
+    local nTarget  := 0 as numeric
     local nX       := 0 as numeric
 
     aIds := StrTokArr2(oRequest:query("ids"), ",", .F.)
@@ -167,6 +168,14 @@ method getKpis() class TDashFatApi
             nPrev    := 0
             if lCompare
                 nPrev := ::kpiValue(aDef[1], oPeriod:compareFrom(), oPeriod:compareTo())
+                // A meta vale para o período todo: o realizado anterior para no mesmo dia, a meta anterior não
+                if aDef[1] == "fat.target_attainment" .and. oPeriod:isRunning()
+                    nPrev   := 0
+                    nTarget := oRepo:target(oPeriod:compareFrom(), oPeriod:compareFullTo())
+                    if nTarget > 0
+                        nPrev := (oRepo:revenue(oPeriod:compareFrom(), oPeriod:compareTo()) / nTarget) * 100
+                    endIf
+                endIf
             endIf
 
             jItem := tdash.core.u_kpiItem(aDef, nValue, lCompare, oPeriod:cCompare, nPrev, oHelper:timestamp())

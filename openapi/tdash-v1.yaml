@@ -328,7 +328,7 @@ components:
     Compare:
       name: compare
       in: query
-      description: prev = período anterior com a mesma quantidade de dias; yoy = mesmas datas do ano anterior
+      description: prev = período anterior (meses de calendário contra meses inteiros; em andamento, até o mesmo dia); yoy = mesmas datas do ano anterior
       schema: { type: string, enum: [none, prev, yoy], default: none }
     View:
       name: view
@@ -443,6 +443,10 @@ components:
         generatedAt: { type: string, example: '2026-10-21T10:15:00' }
         ttl: { type: integer, description: segundos }
         hidden: { type: boolean, default: false, description: 'LGPD (RH): true = o app mostra "—" e não o valor' }
+        scope:
+          type: array
+          items: { type: string }
+          description: Origem dos dados, uma chave por tabela; chaves iguais em duas filiais indicam dados compartilhados. Só nos cartões que podem ser somados
     Series:
       type: object
       required: [id, unit, grain, points, generatedAt, ttl]

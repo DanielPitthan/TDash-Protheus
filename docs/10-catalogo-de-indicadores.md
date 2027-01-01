@@ -11,7 +11,7 @@ Todos os campos citados foram conferidos no dicionário local (`docs/dicionarios
 - **Sentido**: `+` = subir é bom, `-` = subir é ruim, `=` = neutro. Define a cor da variação no app.
 - Toda consulta filtra `D_E_L_E_T_ = ' '` e `<TAB>_FILIAL = xFilial('<TAB>')` da filial do `tenantid`.
   Com `branches=` consolidado, a filial vira `IN (...)`, só com filiais que o usuário pode acessar.
-- Período: `dateFrom`/`dateTo` (`AAAAMMDD`). `compare=prev` = período anterior de mesma duração;
+- Período: `dateFrom`/`dateTo` (`AAAAMMDD`). `compare=prev` = período anterior (meses de calendário comparam com a mesma quantidade de meses antes; período em andamento compara até o mesmo dia);
   `compare=yoy` = mesmo período do ano anterior.
 - Valores monetários na moeda 1. Datas de corte = data do servidor (`Date()`).
 - Parâmetros que variam por cliente (verbas, visões gerenciais) são informados pelo usuário no app. Ver o fim deste documento.

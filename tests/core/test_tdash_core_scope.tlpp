@@ -1,0 +1,47 @@
+#include "tlpp-core.th"
+#include "tlpp-probat.th"
+
+namespace tests.core
+
+/*/{Protheus.doc} test_tdash_core_scope
+Testes PROBAT das tabelas de origem dos cartões da visão consolidada (sem banco).
+@type class
+@author TDash
+@since 01/01/2027
+/*/
+@TestFixture()
+Class test_tdash_core_scope
+    Public Method New() as Object
+
+    @Test('scopeTables: cartão de uma tabela')
+    Public Method scopeTables_SingleTable_ReturnsAlias() as Logical
+
+    @Test('scopeTables: faturamento líquido usa vendas e devoluções')
+    Public Method scopeTables_NetRevenue_ReturnsBothTables() as Logical
+
+    @Test('scopeTables: cartão que não pode ser somado não tem origem')
+    Public Method scopeTables_RateOrUnknown_ReturnsEmpty() as Logical
+EndClass
+
+Method New() as Object Class test_tdash_core_scope
+Return Self
+
+Method scopeTables_SingleTable_ReturnsAlias() as Logical Class test_tdash_core_scope
+    Local aTables := tdash.core.u_scopeTables("fin.receivable_open") as Array
+
+    tlpp.probat.assertEquals(Len(aTables), 1)
+    tlpp.probat.assertEquals(aTables[1], "SE1")
+Return .T.
+
+Method scopeTables_NetRevenue_ReturnsBothTables() as Logical Class test_tdash_core_scope
+    Local aTables := tdash.core.u_scopeTables("fat.revenue_net") as Array
+
+    tlpp.probat.assertEquals(Len(aTables), 2)
+    tlpp.probat.assertEquals(aTables[1], "SD2")
+    tlpp.probat.assertEquals(aTables[2], "SD1")
+Return .T.
+
+Method scopeTables_RateOrUnknown_ReturnsEmpty() as Logical Class test_tdash_core_scope
+    tlpp.probat.assertEquals(Len(tdash.core.u_scopeTables("fin.default_rate")), 0)
+    tlpp.probat.assertEquals(Len(tdash.core.u_scopeTables("x.a")), 0)
+Return .T.
