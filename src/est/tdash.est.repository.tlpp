@@ -3,6 +3,10 @@
 
 namespace tdash.est
 
+// Histórico da previsão de ruptura: 13 quinzenas (26 semanas)
+#define DEMAND_BUCKETS 13
+#define DEMAND_DAYS    14
+
 /*/{Protheus.doc} TDashEstRepository
 Consultas dos indicadores de Estoque e Custos (SB1, SB2, SB8, SB9, SBM, SD2, SD3, SF4).
 Valor e quantidade em estoque = SB2 de todos os armazéns (B2_VATU1 em moeda 1, B2_QATU).
@@ -24,6 +28,9 @@ class TDashEstRepository
     public method belowReorder() as numeric
     public method belowReorderItems(nPage as numeric, nPageSize as numeric) as json
     public method consumption(dFrom as date, dTo as date) as numeric
+    public method demandByProduct(dToday as date) as json
+    public method activeStock() as array
+    public method nextDeliveries() as json
     public method cogs(dFrom as date, dTo as date) as numeric
     public method cogsByDay(dFrom as date, dTo as date) as array
     public method averageStock(dFrom as date, dTo as date) as numeric
@@ -34,6 +41,8 @@ class TDashEstRepository
     public method avgCostEvolution(dFrom as date, dTo as date, nTop as numeric) as array
 
     private method outputsFrom() as character
+    private method addDemand(jDemand as json, cProduct as character, cDate as character, cQuantity as character, cFrom as character, aFrom as array, dToday as date)
+    private method addDeliveries(jDelivery as json, cQry as character, cBranch as character)
     private method bindOutputs(oQuery as object, dFrom as date, dTo as date)
     private method belowReorderFrom() as character
     private method idleFrom() as character
@@ -300,6 +309,187 @@ method consumption(dFrom as date, dTo as date) as numeric class TDashEstReposito
         oQuery:close()
     endIf
 return nTotal
+
+/*/{Protheus.doc} demandByProduct
+Consumo de cada produto nas últimas 13 quinzenas, até ontem: vendas que movimentam estoque (SD2) mais requisições
+(SD3, D3_CF = RE*), sem as de transferência entre armazéns (RE4), que não tiram o produto da filial.
+@type method
+@author TDash
+@since 01/01/2027
+@param dToday, date, hoje
+@return json, "P" + código do produto = array de quantidades, da quinzena mais recente para a mais antiga
+/*/
+method demandByProduct(dToday as date) as json class TDashEstRepository
+    local jDemand := jsonObject():new() as json
+    local cFrom   := "" as character
+    local cStart  := DToS(DaySub(dToday, DEMAND_BUCKETS * DEMAND_DAYS)) as character
+    local cEnd    := DToS(DaySub(dToday, 1)) as character
+
+    ::addDemand(jDemand, "D2.D2_COD", "D2.D2_EMISSAO", "D2.D2_QUANT", ::outputsFrom(), { FWxFilial("SF4"), FWxFilial("SD2"), cStart, cEnd }, dToday)
+
+    cFrom := " FROM " + RetSqlName("SD3") + " D3 "
+    cFrom += " WHERE D3.D3_FILIAL = ? "
+    cFrom += " AND D3.D3_CF LIKE 'RE%' "
+    cFrom += " AND D3.D3_CF <> 'RE4' "
+    cFrom += " AND D3.D3_ESTORNO <> 'S' "
+    cFrom += " AND D3.D3_EMISSAO BETWEEN ? AND ? "
+    cFrom += " AND D3.D_E_L_E_T_ = ' ' "
+    ::addDemand(jDemand, "D3.D3_COD", "D3.D3_EMISSAO", "D3.D3_QUANT", cFrom, { FWxFilial("SD3"), cStart, cEnd }, dToday)
+return jDemand
+
+/*/{Protheus.doc} addDemand
+Soma em jDemand o consumo por produto e quinzena de uma tabela. Uma linha por produto volta do banco.
+@type method
+@author TDash
+@since 01/01/2027
+@param jDemand, json, acumulado (alterado)
+@param cProduct, character, campo do produto
+@param cDate, character, campo da data
+@param cQuantity, character, campo da quantidade
+@param cFrom, character, FROM e WHERE
+@param aFrom, array, binds do cFrom, na ordem
+@param dToday, date, hoje
+/*/
+method addDemand(jDemand as json, cProduct as character, cDate as character, cQuantity as character, cFrom as character, aFrom as array, dToday as date) class TDashEstRepository
+    local cQry     := " SELECT " + cProduct + " PRODUTO " as character
+    local cAlias   := "" as character
+    local cKey     := "" as character
+    local aBuckets := {} as array
+    local nPos     := 1 as numeric
+    local nX       := 0 as numeric
+    local oQuery   as object
+
+    for nX := 1 to DEMAND_BUCKETS
+        cQry += ", SUM(CASE WHEN " + cDate + " BETWEEN ? AND ? THEN " + cQuantity + " ELSE 0 END) Q" + StrZero(nX, 2)
+    next nX
+
+    oQuery := tdash.core.TDashQuery():new(cQry + cFrom + " GROUP BY " + cProduct)
+    for nX := 1 to DEMAND_BUCKETS
+        oQuery:setString(nPos, DToS(DaySub(dToday, nX * DEMAND_DAYS)))
+        oQuery:setString(nPos + 1, DToS(DaySub(dToday, (nX - 1) * DEMAND_DAYS + 1)))
+        nPos += 2
+    next nX
+    for nX := 1 to Len(aFrom)
+        oQuery:setString(nPos, aFrom[nX])
+        nPos++
+    next nX
+
+    if oQuery:open()
+        cAlias := oQuery:getAlias()
+        while !(cAlias)->(Eof())
+            cKey := "P" + AllTrim((cAlias)->PRODUTO)
+            if jDemand:hasProperty(cKey)
+                aBuckets := jDemand[cKey]
+            else
+                aBuckets := Array(DEMAND_BUCKETS)
+                aFill(aBuckets, 0)
+            endIf
+            for nX := 1 to DEMAND_BUCKETS
+                aBuckets[nX] += ::numberOf(cAlias, "Q" + StrZero(nX, 2))
+            next nX
+            jDemand[cKey] := aBuckets
+            (cAlias)->(DbSkip())
+        endDo
+        oQuery:close()
+    endIf
+return
+
+/*/{Protheus.doc} activeStock
+Saldo de cada produto não bloqueado, somando os armazéns.
+@type method
+@author TDash
+@since 01/01/2027
+@return array, { { código, descrição, saldo }, ... }
+/*/
+method activeStock() as array class TDashEstRepository
+    local aRows  := {} as array
+    local cQry   := "" as character
+    local cAlias := "" as character
+    local oQuery as object
+
+    cQry := " SELECT B1.B1_COD COD, B1.B1_DESC DESCRICAO, COALESCE(SUM(B2.B2_QATU), 0) SALDO "
+    cQry += " FROM " + RetSqlName("SB1") + " B1 "
+    cQry += " LEFT JOIN " + RetSqlName("SB2") + " B2 ON B2.B2_FILIAL = ? AND B2.B2_COD = B1.B1_COD AND B2.D_E_L_E_T_ = ' ' "
+    cQry += " WHERE B1.B1_FILIAL = ? "
+    cQry += " AND B1.B1_MSBLQL <> '1' "
+    cQry += " AND B1.D_E_L_E_T_ = ' ' "
+    cQry += " GROUP BY B1.B1_COD, B1.B1_DESC "
+
+    oQuery := tdash.core.TDashQuery():new(cQry)
+    oQuery:setString(1, FWxFilial("SB2"))
+    oQuery:setString(2, FWxFilial("SB1"))
+    if oQuery:open()
+        cAlias := oQuery:getAlias()
+        while !(cAlias)->(Eof())
+            aAdd(aRows, { AllTrim((cAlias)->COD), AllTrim((cAlias)->DESCRICAO), (cAlias)->SALDO })
+            (cAlias)->(DbSkip())
+        endDo
+        oQuery:close()
+    endIf
+return aRows
+
+/*/{Protheus.doc} nextDeliveries
+Primeira entrega prevista de cada produto: pedidos de compra em aberto (SC7) e ordens de produção firmes não encerradas
+(SC2). Entrega atrasada também vem, com a data já passada.
+@type method
+@author TDash
+@since 01/01/2027
+@return json, "P" + código do produto = data AAAAMMDD
+/*/
+method nextDeliveries() as json class TDashEstRepository
+    local jDelivery := jsonObject():new() as json
+    local cQry      := "" as character
+
+    cQry := " SELECT C7.C7_PRODUTO PRODUTO, MIN(C7.C7_DATPRF) ENTREGA "
+    cQry += " FROM " + RetSqlName("SC7") + " C7 "
+    cQry += " WHERE C7.C7_FILIAL = ? "
+    cQry += " AND C7.C7_QUANT > C7.C7_QUJE "
+    cQry += " AND C7.C7_RESIDUO <> 'S' "
+    cQry += " AND C7.C7_ENCER <> 'E' "
+    cQry += " AND C7.C7_DATPRF <> ' ' "
+    cQry += " AND C7.D_E_L_E_T_ = ' ' "
+    cQry += " GROUP BY C7.C7_PRODUTO "
+    ::addDeliveries(jDelivery, cQry, FWxFilial("SC7"))
+
+    cQry := " SELECT C2.C2_PRODUTO PRODUTO, MIN(C2.C2_DATPRF) ENTREGA "
+    cQry += " FROM " + RetSqlName("SC2") + " C2 "
+    cQry += " WHERE C2.C2_FILIAL = ? "
+    cQry += " AND C2.C2_TPOP = 'F' "
+    cQry += " AND C2.C2_DATRF = ' ' "
+    cQry += " AND C2.C2_DATPRF <> ' ' "
+    cQry += " AND C2.D_E_L_E_T_ = ' ' "
+    cQry += " GROUP BY C2.C2_PRODUTO "
+    ::addDeliveries(jDelivery, cQry, FWxFilial("SC2"))
+return jDelivery
+
+/*/{Protheus.doc} addDeliveries
+Guarda em jDelivery a menor data de entrega por produto.
+@type method
+@author TDash
+@since 01/01/2027
+@param jDelivery, json, acumulado (alterado)
+@param cQry, character, consulta com PRODUTO e ENTREGA; único bind: filial
+@param cBranch, character, filial da tabela
+/*/
+method addDeliveries(jDelivery as json, cQry as character, cBranch as character) class TDashEstRepository
+    local cAlias := "" as character
+    local cKey   := "" as character
+    local oQuery as object
+
+    oQuery := tdash.core.TDashQuery():new(cQry)
+    oQuery:setString(1, cBranch)
+    if oQuery:open()
+        cAlias := oQuery:getAlias()
+        while !(cAlias)->(Eof())
+            cKey := "P" + AllTrim((cAlias)->PRODUTO)
+            if !jDelivery:hasProperty(cKey) .or. (cAlias)->ENTREGA < jDelivery[cKey]
+                jDelivery[cKey] := (cAlias)->ENTREGA
+            endIf
+            (cAlias)->(DbSkip())
+        endDo
+        oQuery:close()
+    endIf
+return
 
 /*/{Protheus.doc} cogs
 Custo da mercadoria vendida (CMV) do período.

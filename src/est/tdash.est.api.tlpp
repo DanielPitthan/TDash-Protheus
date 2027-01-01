@@ -346,6 +346,15 @@ method getList() class TDashEstApi
                 aAdd(aColumns, tdash.core.u_jsonColumn("reorderPoint", "Ponto de pedido", "QTY"))
                 aAdd(aColumns, tdash.core.u_jsonColumn("shortage", "Falta", "QTY"))
                 jBody := oRepo:belowReorderItems(nPage, nPageSize)
+            case cId == "est.stockout"
+                aAdd(aColumns, tdash.core.u_jsonColumn("document", "Produto", "text"))
+                aAdd(aColumns, tdash.core.u_jsonColumn("party", "Descrição", "text"))
+                aAdd(aColumns, tdash.core.u_jsonColumn("stockoutDate", "Acaba em", "date"))
+                aAdd(aColumns, tdash.core.u_jsonColumn("earlyDate", "Pode acabar já em", "date"))
+                aAdd(aColumns, tdash.core.u_jsonColumn("quantity", "Saldo", "QTY"))
+                aAdd(aColumns, tdash.core.u_jsonColumn("dailyUse", "Consumo por dia", "QTY"))
+                aAdd(aColumns, tdash.core.u_jsonColumn("nextDelivery", "Próxima entrega", "date"))
+                jBody := TDashEstStockout():new(oRepo):items(Date(), paramDays("MV_TDRUPT", 30), nPage, nPageSize)
             case cId == "est.no_movement"
                 aAdd(aColumns, tdash.core.u_jsonColumn("document", "Produto", "text"))
                 aAdd(aColumns, tdash.core.u_jsonColumn("party", "Descrição", "text"))
@@ -391,6 +400,8 @@ method kpiValue(cId as character, dFrom as date, dTo as date) as numeric class T
             nValue := oRepo:stockValue()
         case cId == "est.below_reorder"
             nValue := oRepo:belowReorder()
+        case cId == "est.stockout"
+            nValue := Len(TDashEstStockout():new(oRepo):products(Date(), paramDays("MV_TDRUPT", 30)))
         case cId == "est.coverage_days"
             // Estoque atual (quantidade) / consumo médio diário dos últimos 90 dias
             nBase := oRepo:consumption(DaySub(Date(), COVERAGE_DAYS - 1), Date()) / COVERAGE_DAYS
@@ -441,7 +452,7 @@ Lê um parâmetro de dias (SX6) com padrão no código; fora de 1 a 3650 volta a
 @type static function
 @author TDash
 @since 21/10/2026
-@param cParam, character, nome do parâmetro (MV_TDSEMMV, MV_TDVALID)
+@param cParam, character, nome do parâmetro (MV_TDSEMMV, MV_TDVALID, MV_TDRUPT)
 @param nDefault, numeric, padrão
 @return numeric, dias
 /*/
@@ -464,6 +475,7 @@ static function estCatalog() as array
 return {;
     { "est.stock_value",        { "kpi", "breakdown" }, "Valor em estoque",              "BRL",   "neutral",      TTL_TAT },;
     { "est.below_reorder",      { "kpi", "list" },      "Produtos abaixo do ponto de pedido", "COUNT", "down_is_good", TTL_OP  },;
+    { "est.stockout",           { "kpi", "list" },      "Produtos que vão faltar",       "COUNT", "down_is_good", TTL_TAT },;
     { "est.coverage_days",      { "kpi" },              "Cobertura de estoque",          "DAYS",  "neutral",      TTL_EST },;
     { "est.turnover",           { "kpi" },              "Giro de estoque",               "TIMES", "up_is_good",   TTL_EST },;
     { "est.no_movement",        { "kpi", "list" },      "Itens sem movimento",           "COUNT", "down_is_good", TTL_EST },;

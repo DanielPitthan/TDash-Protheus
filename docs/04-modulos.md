@@ -32,9 +32,11 @@ Validade: 5 min (`TTL_OP`), 30 min (`TTL_TAT`), 12 h (`TTL_EST`).
 | `fin.payable_overdue` | kpi | A pagar vencido | `BRL` | `down_is_good` | 5 min |
 | `fin.payable_due` | kpi | A pagar em 30 dias | `BRL` | `neutral` | 5 min |
 | `fin.default_rate` | kpi | Inadimplência | `PCT` | `down_is_good` | 30 min |
+| `fin.collection_risk` | kpi, list | A receber em risco | `BRL` | `down_is_good` | 30 min |
 | `fin.dso` | kpi | Prazo médio de recebimento | `DAYS` | `down_is_good` | 12 h |
 | `fin.dpo` | kpi | Prazo médio de pagamento | `DAYS` | `up_is_good` | 12 h |
 | `fin.cashflow_projection` | series | Fluxo de caixa projetado | `BRL` | `up_is_good` | 30 min |
+| `fin.cashflow_probable` | series | Fluxo de caixa provável | `BRL` | `up_is_good` | 30 min |
 | `fin.cash_realized` | series | Entradas e saídas realizadas | `BRL` | `up_is_good` | 30 min |
 | `fin.aging_receivable` | breakdown | Vencidos a receber por atraso | `BRL` | `down_is_good` | 30 min |
 | `fin.aging_payable` | breakdown | Vencidos a pagar por atraso | `BRL` | `down_is_good` | 30 min |
@@ -49,12 +51,15 @@ Validade: 5 min (`TTL_OP`), 30 min (`TTL_TAT`), 12 h (`TTL_EST`).
 - **Receber:**
   - `kpis`: `fin.receivable_open`, `fin.receivable_overdue`, `fin.receivable_due`, `fin.default_rate`, `fin.dso`;
   - `breakdown`: `fin.aging_receivable`, `fin.top_debtors` (top 5);
-  - lista `fin.overdue_receivables`.
+  - lista `fin.overdue_receivables`;
+  - `kpis` de `fin.collection_risk`, em chamada separada (API sem ele responde `404` e o app não mostra o cartão), e a lista
+    dele.
 - **Pagar:** os mesmos, com `fin.payable_*`, `fin.dpo`, `fin.aging_payable`, `fin.top_creditors` e
   `fin.overdue_payables`.
 - **Caixa:**
   - `kpis` e `breakdown` de `fin.bank_balance`;
   - série `fin.cashflow_projection`, sem datas: a API usa de hoje até hoje + 30 dias;
+  - série `fin.cashflow_probable`, sem datas. API sem ela responde `404` e o app não mostra o quadro;
   - série `fin.cash_realized` no período, com a granularidade da escolha.
 
 **Onde fica cada regra**
@@ -66,6 +71,7 @@ Validade: 5 min (`TTL_OP`), 30 min (`TTL_TAT`), 12 h (`TTL_EST`).
 | Prazos de 30 dias ("a vencer" e inadimplência) | Constantes `DEFAULT_DUE_DAYS` e `DEFAULT_LATE_DAYS` em `tdash.fin.api.tlpp` |
 | Faixas de atraso (5 faixas, sempre na mesma ordem) | `TDashFinRepository:aging` |
 | Saldo bancário (contas do fluxo de caixa, moeda 1, não bloqueadas) | `TDashFinRepository:bankBalances` |
+| Fluxo de caixa provável e risco de atraso (histórico, curva de pagamento, distribuição) | `TDashFinForecast` (`tdash.fin.forecast.tlpp`) |
 | Caixa realizado (mesmos filtros do FINR620) | `TDashFinRepository:cashWhere` e `motivesWithoutBank` |
 
 ### Métodos da API (`TDashFinApi` e funções do fonte)
@@ -177,6 +183,7 @@ lojas). A busca é `list/fin.party_search?type&search`. Regras: [`10-catalogo-de
 | `fat.top_customers` | breakdown | Maiores clientes | `BRL` | `neutral` | 30 min |
 | `fat.top_products` | breakdown | Produtos mais vendidos | `BRL` | `neutral` | 30 min |
 | `fat.by_seller` | breakdown | Faturamento por vendedor | `BRL` | `neutral` | 30 min |
+| `fat.month_forecast` | breakdown | Previsão do mês | `BRL` | `up_is_good` | 30 min |
 | `fat.by_state` | breakdown | Faturamento por UF | `BRL` | `neutral` | 12 h |
 | `fat.gross_profit` | kpi | Lucro bruto | `BRL` | `up_is_good` | 30 min |
 | `fat.net_profit` | kpi | Lucro líquido | `BRL` | `up_is_good` | 30 min |
@@ -198,6 +205,8 @@ ajuste "Usar CBS/IBS no lugar de PIS/COFINS" do app (não há parâmetro no Prot
   (últimos 12 meses, mensal, séries `gross`, `net` e `taxes`, com `warnings` nos meses de custo incompleto); `breakdown`
   de `fat.taxes_by_type`. Todas com `taxRegime`.
 - **Carteira:** `kpis` de `fat.backlog` (`compare=none`) e lista `fat.backlog`.
+- **Vendas, no mês corrente:** `breakdown` de `fat.month_forecast` (`TDashFatForecast`, em `tdash.fat.forecast.tlpp`). API
+  sem ela responde `404` e o app não mostra o quadro.
 - **Rankings:** `breakdown` de `fat.top_customers`, `fat.top_products`, `fat.by_seller` (top 10) e `fat.by_state`
   (top 27).
 
@@ -345,6 +354,7 @@ ajuste "Usar CBS/IBS no lugar de PIS/COFINS" do app (não há parâmetro no Prot
 |---|---|---|---|---|---|
 | `est.stock_value` | kpi, breakdown | Valor em estoque | `BRL` | `neutral` | 30 min |
 | `est.below_reorder` | kpi, list | Produtos abaixo do ponto de pedido | `COUNT` | `down_is_good` | 5 min |
+| `est.stockout` | kpi, list | Produtos que vão faltar | `COUNT` | `down_is_good` | 30 min |
 | `est.coverage_days` | kpi | Cobertura de estoque | `DAYS` | `neutral` | 12 h |
 | `est.turnover` | kpi | Giro de estoque | `TIMES` | `up_is_good` | 12 h |
 | `est.no_movement` | kpi, list | Itens sem movimento | `COUNT` | `down_is_good` | 12 h |
@@ -360,7 +370,8 @@ ajuste "Usar CBS/IBS no lugar de PIS/COFINS" do app (não há parâmetro no Prot
   - `breakdown` de `est.stock_value` com `dimension=local|type|group`;
   - `breakdown` de `est.abc_curve` (3 itens, na ordem A, B, C);
   - séries `est.cogs` e `est.avg_cost_evolution` (6 meses, uma série por produto).
-- **Reposição:** `kpis` de `est.below_reorder` e `est.coverage_days`; lista `est.below_reorder`.
+- **Reposição:** `kpis` de `est.below_reorder` e `est.coverage_days`; `kpis` de `est.stockout` em chamada separada (API sem
+  ele responde `404` e o app não mostra o cartão); listas `est.below_reorder` e `est.stockout`.
 - **Validade:** `kpis` de `est.lots_expiring` e `est.no_movement`; listas dos dois.
 
 **Onde fica cada regra**
@@ -370,6 +381,7 @@ ajuste "Usar CBS/IBS no lugar de PIS/COFINS" do app (não há parâmetro no Prot
 | Saídas de venda que movimentam estoque (CMV e consumo) | `TDashEstRepository:outputsFrom` |
 | Abaixo do ponto de pedido | `TDashEstRepository:belowReorderFrom` |
 | Sem movimento (`MV_TDSEMMV`) | `TDashEstRepository:idleFrom` e `paramDays` na API |
+| Previsão de ruptura (`MV_TDRUPT`) | `TDashEstStockout` (`tdash.est.stockout.tlpp`) e `TDashEstRepository:demandByProduct` |
 | Lotes a vencer (`MV_TDVALID`) | `TDashEstRepository:lotsFrom` e `paramDays` na API |
 | Cobertura e giro (fórmulas) | `TDashEstApi:kpiValue` |
 | Curva ABC (80/15/5%) | `tdash.est.u_abcClassify` (`tdash.est.abc.tlpp`) |

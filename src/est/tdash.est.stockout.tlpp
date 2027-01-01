@@ -1,0 +1,180 @@
+#include 'tlpp-core.th'
+#include 'totvs.ch'
+
+namespace tdash.est
+
+// Peso de cada quinzena em relação à seguinte: o consumo recente vale mais
+#define DECAY        0.85
+// Mínimo de quinzenas na conta, mesmo para produto novo
+#define MIN_BUCKETS  3
+// Margem da data antecipada: 10% de chance de acabar antes dela
+#define EARLY_FACTOR 1.2816
+
+/*/{Protheus.doc} TDashEstStockout
+Previsão de ruptura: quando o saldo de cada produto acaba, pelo ritmo e pela variação do consumo recente.
+Regras: docs/10-catalogo-de-indicadores.md (seção Estoque e Custos).
+@type class
+@author TDash
+@since 01/01/2027
+/*/
+class TDashEstStockout
+    private data oRepo as object
+
+    public method new(oRepo as object)
+    public method products(dToday as date, nDays as numeric) as array
+    public method items(dToday as date, nDays as numeric, nPage as numeric, nPageSize as numeric) as json
+endclass
+
+/*/{Protheus.doc} new
+Construtor.
+@type method
+@author TDash
+@since 01/01/2027
+@param oRepo, object, TDashEstRepository
+/*/
+method new(oRepo as object) class TDashEstStockout
+    ::oRepo := oRepo
+return self
+
+/*/{Protheus.doc} products
+Produtos com consumo cujo saldo acaba até hoje + nDays, do que acaba primeiro para o último. Saldo zerado ou negativo
+conta como já acabado.
+@type method
+@author TDash
+@since 01/01/2027
+@param dToday, date, hoje
+@param nDays, numeric, horizonte
+@return array, { { código, descrição, saldo, consumo por dia, dias até acabar, dias até a data antecipada }, ... }
+/*/
+method products(dToday as date, nDays as numeric) as array class TDashEstStockout
+    local jDemand := ::oRepo:demandByProduct(dToday) as json
+    local aStock  := ::oRepo:activeStock() as array
+    local aRows   := {} as array
+    local aCover  := {} as array
+    local cKey    := "" as character
+    local nX      := 0 as numeric
+
+    for nX := 1 to Len(aStock)
+        cKey := "P" + aStock[nX][1]
+        if jDemand:hasProperty(cKey)
+            aCover := tdash.est.u_stockCover(jDemand[cKey], aStock[nX][3])
+            if aCover[1] > 0 .and. aCover[2] <= nDays
+                aAdd(aRows, { aStock[nX][1], aStock[nX][2], aStock[nX][3], aCover[1], aCover[2], aCover[3] })
+            endIf
+        endIf
+    next nX
+
+    aSort(aRows, , , {|a, b| StrZero(a[5], 6) + a[1] < StrZero(b[5], 6) + b[1]})
+return aRows
+
+/*/{Protheus.doc} items
+Página da lista est.stockout, com a próxima entrega prevista (pedido de compra ou ordem de produção).
+@type method
+@author TDash
+@since 01/01/2027
+@param dToday, date, hoje
+@param nDays, numeric, horizonte
+@param nPage, numeric, página (a partir de 1)
+@param nPageSize, numeric, itens por página
+@return json, { items, hasNext, total }
+/*/
+method items(dToday as date, nDays as numeric, nPage as numeric, nPageSize as numeric) as json class TDashEstStockout
+    local aRows     := ::products(dToday, nDays) as array
+    local jDelivery := ::oRepo:nextDeliveries() as json
+    local jResult   := jsonObject():new() as json
+    local jItem     as json
+    local aItems    := {} as array
+    local cNext     := "" as character
+    local nX        := 0 as numeric
+
+    for nX := (nPage - 1) * nPageSize + 1 to Min(nPage * nPageSize, Len(aRows))
+        cNext := ""
+        if jDelivery:hasProperty("P" + aRows[nX][1])
+            cNext := jDelivery["P" + aRows[nX][1]]
+        endIf
+        jItem := jsonObject():new()
+        jItem["document"]     := aRows[nX][1]
+        jItem["party"]        := aRows[nX][2]
+        jItem["quantity"]     := Round(aRows[nX][3], 2)
+        jItem["dailyUse"]     := Round(aRows[nX][4], 2)
+        jItem["stockoutDate"] := isoDate(DToS(DaySum(dToday, aRows[nX][5])))
+        jItem["earlyDate"]    := isoDate(DToS(DaySum(dToday, aRows[nX][6])))
+        jItem["nextDelivery"] := isoDate(cNext)
+        aAdd(aItems, jItem)
+    next nX
+
+    jResult["items"]   := aItems
+    jResult["total"]   := Len(aRows)
+    jResult["hasNext"] := (nPage * nPageSize) < Len(aRows)
+return jResult
+
+/*/{Protheus.doc} u_stockCover
+Consumo por dia e dias até o saldo acabar. A data antecipada considera a variação do consumo: é o t que resolve
+consumo x t + 1,2816 x desvio x raiz(t) = saldo.
+@type user function
+@author TDash
+@since 01/01/2027
+@param aBuckets, array, quantidade consumida em cada quinzena, da mais recente para a mais antiga
+@param nStock, numeric, saldo atual
+@return array, { consumo por dia, dias até acabar, dias até a data antecipada }; consumo 0 quando não há histórico
+/*/
+User Function stockCover(aBuckets as array, nStock as numeric) as array
+    local nUsed     := 0 as numeric
+    local nWeight   := 1 as numeric
+    local nWeights  := 0 as numeric
+    local nMean     := 0 as numeric
+    local nVariance := 0 as numeric
+    local nDaily    := 0 as numeric
+    local nSpread   := 0 as numeric
+    local nRoot     := 0 as numeric
+    local nDays     := 0 as numeric
+    local nEarly    := 0 as numeric
+    local nX        := 0 as numeric
+
+    // Produto novo: começa a contar na quinzena do primeiro consumo
+    for nX := 1 to Len(aBuckets)
+        if aBuckets[nX] > 0
+            nUsed := nX
+        endIf
+    next nX
+
+    if nUsed > 0
+        nUsed := Min(Max(nUsed, MIN_BUCKETS), Len(aBuckets))
+        for nX := 1 to nUsed
+            nMean    += nWeight * aBuckets[nX]
+            nWeights += nWeight
+            nWeight  *= DECAY
+        next nX
+        nMean   := nMean / nWeights
+        nWeight := 1
+        for nX := 1 to nUsed
+            nVariance += nWeight * (aBuckets[nX] - nMean) ^ 2
+            nWeight   *= DECAY
+        next nX
+
+        nDaily := nMean / 14
+        if nStock > 0
+            nSpread := EARLY_FACTOR * Sqrt(nVariance / nWeights / 14)
+            nRoot   := (Sqrt(nSpread ^ 2 + 4 * nDaily * nStock) - nSpread) / (2 * nDaily)
+            // Soma mínima: evita perder um dia inteiro no arredondamento
+            nDays   := Int(nStock / nDaily + 0.000001)
+            nEarly  := Int(nRoot ^ 2 + 0.000001)
+        endIf
+    endIf
+return { nDaily, nDays, nEarly }
+
+/*/{Protheus.doc} isoDate
+Data AAAAMMDD em AAAA-MM-DD; vazia continua vazia.
+@type static function
+@author TDash
+@since 01/01/2027
+@param cDate, character, AAAAMMDD
+@return character, AAAA-MM-DD
+/*/
+static function isoDate(cDate as character) as character
+    local cResult := "" as character
+
+    if !Empty(cDate)
+        cResult := Transform(cDate, "@R 9999-99-99")
+    endIf
+return cResult

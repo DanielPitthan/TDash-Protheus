@@ -153,6 +153,7 @@ Todos têm valor padrão no código. Só crie no SX6 se precisar mudar o padrão
 | Parâmetro | Padrão | Lido em | Uso |
 |---|---|---|---|
 | `MV_TDSEMMV` | 180 | `tdash.est.api.tlpp` | Dias sem movimento (estoque parado) |
+| `MV_TDRUPT` | 30 | `tdash.est.api.tlpp` | Horizonte da previsão de ruptura (dias) |
 | `MV_TDVALID` | 30 | `tdash.est.api.tlpp` | Janela de lotes a vencer (dias) |
 | `MV_TDMINGR` | 5 | `tdash.gpe.api.tlpp` | Tamanho mínimo de grupo no RH (LGPD) |
 | `MV_TDCATEX` | `A,P` | `tdash.gpe.repository.tlpp` | Categorias (`RA_CATFUNC`) fora do quadro do RH |

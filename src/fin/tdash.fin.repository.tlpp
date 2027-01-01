@@ -23,6 +23,9 @@ class TDashFinRepository
     public method titleBalance(cSide as character, cScope as character, dToday as date, nDays as numeric) as numeric
     public method aging(cSide as character, dToday as date) as array
     public method projection(cSide as character, dFrom as date, dTo as date) as array
+    public method paymentHistory(cSide as character, dFrom as date, dTo as date) as array
+    public method openByDue(cSide as character, dFrom as date, dTo as date) as array
+    public method openTitles(dFrom as date, dTo as date) as array
     public method averageTerm(cSide as character, dFrom as date, dTo as date) as numeric
     public method topParties(cSide as character, dToday as date, nDays as numeric, nTop as numeric) as array
     public method overdueTitles(cSide as character, dToday as date, nPage as numeric, nPageSize as numeric) as json
@@ -195,6 +198,138 @@ method projection(cSide as character, dFrom as date, dTo as date) as array class
         cAlias := oQuery:getAlias()
         while !(cAlias)->(Eof())
             aAdd(aRows, { (cAlias)->VENC, (cAlias)->SALDO })
+            (cAlias)->(DbSkip())
+        endDo
+        oQuery:close()
+    endIf
+return aRows
+
+/*/{Protheus.doc} paymentHistory
+Títulos com vencimento real no intervalo, por cliente ou fornecedor, vencimento e baixa. Os que ainda têm saldo vêm com
+a baixa em branco: são os que não foram pagos até hoje.
+@type method
+@author TDash
+@since 01/01/2027
+@param cSide, character, "R" ou "P"
+@param dFrom, date, primeiro vencimento
+@param dTo, date, último vencimento
+@return array, { { código, vencimento AAAAMMDD, baixa AAAAMMDD ou vazio, quantidade }, ... }
+/*/
+method paymentHistory(cSide as character, dFrom as date, dTo as date) as array class TDashFinRepository
+    local jSide  := ::sideInfo(cSide) as json
+    local cP     := jSide["prefix"] as character
+    local cParty := cP + jSide["party"] as character
+    local cPaid  := "CASE WHEN T." + cP + "SALDO >= 0.01 THEN '        ' ELSE T." + cP + "BAIXA END" as character
+    local aRows  := {} as array
+    local cQry   := "" as character
+    local cAlias := "" as character
+    local oQuery as object
+
+    cQry := " SELECT T." + cParty + " CODIGO, T." + cP + "VENCREA VENC, " + cPaid + " PAGO, COUNT(*) QTD "
+    cQry += " FROM " + RetSqlName(jSide["table"]) + " T "
+    cQry += " WHERE T." + cP + "FILIAL = ? "
+    cQry += " AND T." + cP + "TIPO NOT IN (?) "
+    cQry += " AND T." + cP + "VENCREA BETWEEN ? AND ? "
+    cQry += " AND ( T." + cP + "SALDO >= 0.01 OR T." + cP + "BAIXA <> ' ' ) "
+    cQry += " AND T.D_E_L_E_T_ = ' ' "
+    cQry += " GROUP BY T." + cParty + ", T." + cP + "VENCREA, " + cPaid + " "
+
+    oQuery := tdash.core.TDashQuery():new(cQry)
+    oQuery:setString(1, FWxFilial(jSide["table"]))
+    oQuery:setIn(2, ::excludedTypes(cSide))
+    oQuery:setString(3, DToS(dFrom))
+    oQuery:setString(4, DToS(dTo))
+
+    if oQuery:open()
+        cAlias := oQuery:getAlias()
+        while !(cAlias)->(Eof())
+            aAdd(aRows, { AllTrim((cAlias)->CODIGO), (cAlias)->VENC, AllTrim((cAlias)->PAGO), (cAlias)->QTD })
+            (cAlias)->(DbSkip())
+        endDo
+        oQuery:close()
+    endIf
+return aRows
+
+/*/{Protheus.doc} openByDue
+Saldo em aberto por cliente ou fornecedor e vencimento real no intervalo (vencidos e a vencer).
+@type method
+@author TDash
+@since 01/01/2027
+@param cSide, character, "R" ou "P"
+@param dFrom, date, primeiro vencimento
+@param dTo, date, último vencimento
+@return array, { { código, vencimento AAAAMMDD, saldo }, ... }
+/*/
+method openByDue(cSide as character, dFrom as date, dTo as date) as array class TDashFinRepository
+    local jSide  := ::sideInfo(cSide) as json
+    local cP     := jSide["prefix"] as character
+    local cParty := cP + jSide["party"] as character
+    local aRows  := {} as array
+    local cQry   := "" as character
+    local cAlias := "" as character
+    local oQuery as object
+
+    cQry := " SELECT T." + cParty + " CODIGO, T." + cP + "VENCREA VENC, SUM(T." + cP + "SALDO) SALDO "
+    cQry += " FROM " + RetSqlName(jSide["table"]) + " T "
+    cQry += " WHERE T." + cP + "FILIAL = ? "
+    cQry += " AND T." + cP + "SALDO >= 0.01 "
+    cQry += " AND T." + cP + "TIPO NOT IN (?) "
+    cQry += " AND T." + cP + "VENCREA BETWEEN ? AND ? "
+    cQry += " AND T.D_E_L_E_T_ = ' ' "
+    cQry += " GROUP BY T." + cParty + ", T." + cP + "VENCREA "
+
+    oQuery := tdash.core.TDashQuery():new(cQry)
+    oQuery:setString(1, FWxFilial(jSide["table"]))
+    oQuery:setIn(2, ::excludedTypes(cSide))
+    oQuery:setString(3, DToS(dFrom))
+    oQuery:setString(4, DToS(dTo))
+
+    if oQuery:open()
+        cAlias := oQuery:getAlias()
+        while !(cAlias)->(Eof())
+            aAdd(aRows, { AllTrim((cAlias)->CODIGO), (cAlias)->VENC, (cAlias)->SALDO })
+            (cAlias)->(DbSkip())
+        endDo
+        oQuery:close()
+    endIf
+return aRows
+
+/*/{Protheus.doc} openTitles
+Títulos a receber em aberto com vencimento real no intervalo, um por linha.
+@type method
+@author TDash
+@since 01/01/2027
+@param dFrom, date, primeiro vencimento
+@param dTo, date, último vencimento
+@return array, { { código do cliente, título, nome, vencimento AAAAMMDD, saldo }, ... }
+/*/
+method openTitles(dFrom as date, dTo as date) as array class TDashFinRepository
+    local aRows     := {} as array
+    local cQry      := "" as character
+    local cAlias    := "" as character
+    local cDocument := "" as character
+    local oQuery    as object
+
+    cQry := " SELECT E1.E1_CLIENTE CODIGO, E1.E1_PREFIXO PREFIXO, E1.E1_NUM NUM, E1.E1_PARCELA PARCELA, E1.E1_TIPO TIPO, "
+    cQry += " E1.E1_NOMCLI NOME, E1.E1_VENCREA VENC, E1.E1_SALDO SALDO "
+    cQry += " FROM " + RetSqlName("SE1") + " E1 "
+    cQry += " WHERE E1.E1_FILIAL = ? "
+    cQry += " AND E1.E1_SALDO >= 0.01 "
+    cQry += " AND E1.E1_TIPO NOT IN (?) "
+    cQry += " AND E1.E1_VENCREA BETWEEN ? AND ? "
+    cQry += " AND E1.D_E_L_E_T_ = ' ' "
+
+    oQuery := tdash.core.TDashQuery():new(cQry)
+    oQuery:setString(1, FWxFilial("SE1"))
+    oQuery:setIn(2, ::excludedTypes("R"))
+    oQuery:setString(3, DToS(dFrom))
+    oQuery:setString(4, DToS(dTo))
+
+    if oQuery:open()
+        cAlias := oQuery:getAlias()
+        while !(cAlias)->(Eof())
+            cDocument := AllTrim((cAlias)->PREFIXO) + " " + AllTrim((cAlias)->NUM) + " " + AllTrim((cAlias)->PARCELA) + " " + AllTrim((cAlias)->TIPO)
+            aAdd(aRows, { AllTrim((cAlias)->CODIGO), cDocument, AllTrim((cAlias)->NOME), (cAlias)->VENC, (cAlias)->SALDO })
             (cAlias)->(DbSkip())
         endDo
         oQuery:close()

@@ -1,0 +1,88 @@
+#include "tlpp-core.th"
+#include "tlpp-probat.th"
+
+namespace tests.fat
+
+/*/{Protheus.doc} test_tdash_fat_forecast
+Testes PROBAT da previsão de fechamento do mês (sem banco).
+@type class
+@author TDash
+@since 01/01/2027
+/*/
+@TestFixture()
+Class test_tdash_fat_forecast
+    Public Method New() as Object
+
+    @Test('percentile: mediana e interpolação')
+    Public Method percentile_Interpolates() as Logical
+
+    @Test('closeForecast: meses iguais, previsão sem faixa')
+    Public Method closeForecast_SteadyMonths() as Logical
+
+    @Test('closeForecast: faixa pelo erro dos meses passados')
+    Public Method closeForecast_VaryingMonths_HasRange() as Logical
+
+    @Test('closeForecast: meta já batida')
+    Public Method closeForecast_TargetReached_Is100() as Logical
+
+    @Test('closeForecast: poucos meses de histórico')
+    Public Method closeForecast_FewMonths_IsInvalid() as Logical
+EndClass
+
+Method New() as Object Class test_tdash_fat_forecast
+Return Self
+
+Method percentile_Interpolates() as Logical Class test_tdash_fat_forecast
+    tlpp.probat.assertEquals(tdash.fat.u_percentile({ 3, 1, 2 }, 0.5), 2)
+    tlpp.probat.assertEquals(tdash.fat.u_percentile({ 1, 2, 3, 4 }, 0.5), 2.5)
+    tlpp.probat.assertEquals(tdash.fat.u_percentile({}, 0.5), 0)
+Return .T.
+
+Method closeForecast_SteadyMonths() as Logical Class test_tdash_fat_forecast
+    Local aMonths := {} as Array
+    Local jResult as Json
+    Local nX      := 0 as Numeric
+
+    For nX := 1 To 9
+        aAdd(aMonths, { 100, 40 })
+    Next nX
+
+    // 50 + 0,6 x (0,6 x 100 + 50) = 116
+    jResult := tdash.fat.u_closeForecast(aMonths, 50, 50, 110)
+    tlpp.probat.assertEquals(jResult["valid"], .T.)
+    tlpp.probat.assertEquals(jResult["expected"], 116)
+    tlpp.probat.assertEquals(jResult["low"], 116)
+    tlpp.probat.assertEquals(jResult["high"], 116)
+    tlpp.probat.assertEquals(jResult["chance"], 93)
+Return .T.
+
+Method closeForecast_VaryingMonths_HasRange() as Logical Class test_tdash_fat_forecast
+    Local aMonths := { { 100, 40 }, { 100, 40 }, { 100, 40 }, { 100, 40 }, { 110, 40 }, { 90, 40 }, { 100, 40 }, { 120, 50 }, { 80, 30 }, { 100, 40 } } as Array
+    Local jResult := tdash.fat.u_closeForecast(aMonths, 50, 50, 110) as Json
+
+    tlpp.probat.assertEquals(jResult["expected"], 116)
+    tlpp.probat.assertEquals(jResult["low"], 107.44)
+    tlpp.probat.assertEquals(jResult["high"], 122.8)
+    tlpp.probat.assertEquals(jResult["chance"], 69)
+Return .T.
+
+Method closeForecast_TargetReached_Is100() as Logical Class test_tdash_fat_forecast
+    Local aMonths := {} as Array
+    Local jResult as Json
+    Local nX      := 0 as Numeric
+
+    For nX := 1 To 9
+        aAdd(aMonths, { 100, 40 })
+    Next nX
+
+    jResult := tdash.fat.u_closeForecast(aMonths, 50, 130, 125)
+    tlpp.probat.assertEquals(jResult["chance"], 100)
+    // Vendeu hoje mais que o previsto: o previsto não fica abaixo do realizado
+    tlpp.probat.assertEquals(jResult["expected"], 130)
+Return .T.
+
+Method closeForecast_FewMonths_IsInvalid() as Logical Class test_tdash_fat_forecast
+    Local jResult := tdash.fat.u_closeForecast({ { 100, 40 }, { 100, 40 }, { 100, 40 }, { 100, 40 } }, 50, 50, 0) as Json
+
+    tlpp.probat.assertEquals(jResult["valid"], .F.)
+Return .T.

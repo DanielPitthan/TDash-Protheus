@@ -1,0 +1,309 @@
+#include 'tlpp-core.th'
+#include 'totvs.ch'
+
+namespace tdash.fin
+
+// Atraso máximo considerado (dias): título vencido há mais tempo não entra na previsão
+#define MAX_DELAY     180
+// Janela de vencimentos usada como histórico (dias)
+#define HISTORY_DAYS  365
+// Peso do histórico geral na curva de cada cliente ou fornecedor, em títulos
+#define PRIOR_TITLES  5
+// Mínimo de títulos no histórico para estimar o atraso
+#define MIN_HISTORY   30
+// Janela do risco de atraso (dias): a partir do vencimento ou, se já venceu, de hoje
+#define RISK_DAYS     30
+
+/*/{Protheus.doc} TDashFinForecast
+Fluxo de caixa provável: distribui cada título em aberto pelos dias em que ele deve ser pago, conforme o atraso de cada
+cliente (a receber) e o costume da empresa com cada fornecedor (a pagar).
+
+Método: curva de sobrevivência (Kaplan-Meier) por cliente. Para cada dia de atraso, calcula a chance de o título ser
+pago naquele dia, dado que ainda não foi pago. Os títulos vencidos e ainda em aberto entram no cálculo como "não pagos
+até hoje": olhar só os já baixados esconderia os maus pagadores. Cliente com pouco histórico se aproxima da curva geral.
+Regras: docs/10-catalogo-de-indicadores.md (seção Financeiro).
+@type class
+@author TDash
+@since 01/01/2027
+/*/
+class TDashFinForecast
+    public data nTitles as numeric // títulos a receber no histórico
+    private data oRepo as object
+    private data dToday as date
+    private data jIndex as json
+    private data aByParty as array
+    private data aCurves as array
+    private data aPrior as array
+
+    public method new(oRepo as object, dToday as date)
+    public method expectedFlow(cSide as character, nDays as numeric) as array
+    public method titlesAtRisk() as array
+    public method hasHistory() as logical
+
+    private method loadHistory(cSide as character)
+    private method curveOf(cCode as character) as array
+endclass
+
+/*/{Protheus.doc} new
+Construtor.
+@type method
+@author TDash
+@since 01/01/2027
+@param oRepo, object, TDashFinRepository
+@param dToday, date, data do servidor
+/*/
+method new(oRepo as object, dToday as date) class TDashFinForecast
+    ::oRepo   := oRepo
+    ::dToday  := dToday
+    ::nTitles := 0
+return self
+
+/*/{Protheus.doc} hasHistory
+Indica se há títulos a receber suficientes para a previsão. Chame depois de expectedFlow("R", ...) ou titlesAtRisk().
+@type method
+@author TDash
+@since 01/01/2027
+@return logical, .T. com histórico suficiente
+/*/
+method hasHistory() as logical class TDashFinForecast
+return ::nTitles >= MIN_HISTORY
+
+/*/{Protheus.doc} expectedFlow
+Valor esperado de cada dia, de hoje até hoje + nDays, dos títulos em aberto.
+@type method
+@author TDash
+@since 01/01/2027
+@param cSide, character, "R" ou "P"
+@param nDays, numeric, dias à frente
+@return array, { { data AAAAMMDD, valor }, ... }, um item por dia
+/*/
+method expectedFlow(cSide as character, nDays as numeric) as array class TDashFinForecast
+    local aOpen := {} as array
+    local aFlow := Array(nDays + 1) as array
+    local aRows := {} as array
+    local nX    := 0 as numeric
+
+    ::loadHistory(cSide)
+    aFill(aFlow, 0)
+
+    aOpen := ::oRepo:openByDue(cSide, DaySub(::dToday, MAX_DELAY), DaySum(::dToday, nDays))
+    for nX := 1 to Len(aOpen)
+        tdash.fin.u_spreadTitle(aFlow, ::curveOf(aOpen[nX][1]), tdash.core.u_daysBetween(::dToday, SToD(aOpen[nX][2])), aOpen[nX][3])
+    next nX
+
+    for nX := 0 to nDays
+        aAdd(aRows, { DToS(DaySum(::dToday, nX)), Round(aFlow[nX + 1], 2) })
+    next nX
+return aRows
+
+/*/{Protheus.doc} titlesAtRisk
+Títulos a receber com a chance de continuarem sem pagamento por RISK_DAYS dias, do maior valor em risco para o menor.
+Entram os que vencem em até RISK_DAYS dias e os vencidos há até MAX_DELAY. Sem histórico suficiente, vem vazio.
+@type method
+@author TDash
+@since 01/01/2027
+@return array, { { título, cliente, vencimento AAAAMMDD, saldo, chance de 0 a 1, valor em risco }, ... }
+/*/
+method titlesAtRisk() as array class TDashFinForecast
+    local aOpen := {} as array
+    local aRows := {} as array
+    local nRisk := 0 as numeric
+    local nX    := 0 as numeric
+
+    ::loadHistory("R")
+    if ::hasHistory()
+        aOpen := ::oRepo:openTitles(DaySub(::dToday, MAX_DELAY), DaySum(::dToday, RISK_DAYS))
+        for nX := 1 to Len(aOpen)
+            nRisk := tdash.fin.u_unpaidChance(::curveOf(aOpen[nX][1]), tdash.core.u_daysBetween(SToD(aOpen[nX][4]), ::dToday), RISK_DAYS)
+            aAdd(aRows, { aOpen[nX][2], aOpen[nX][3], aOpen[nX][4], aOpen[nX][5], nRisk, aOpen[nX][5] * nRisk })
+        next nX
+        // Empate: o título decide, para as páginas não repetirem nem pularem linhas
+        aSort(aRows, , , {|a, b| a[6] > b[6] .or. (a[6] == b[6] .and. a[1] + a[3] < b[1] + b[3])})
+    endIf
+return aRows
+
+/*/{Protheus.doc} loadHistory
+Lê o histórico de pagamento de um lado e calcula a curva geral.
+@type method
+@author TDash
+@since 01/01/2027
+@param cSide, character, "R" ou "P"
+/*/
+method loadHistory(cSide as character) class TDashFinForecast
+    local aHistory := ::oRepo:paymentHistory(cSide, DaySub(::dToday, HISTORY_DAYS), DaySub(::dToday, 1)) as array
+    local aAll     := {} as array
+    local aItem    := {} as array
+    local cParty   := "" as character
+    local nTotal   := 0 as numeric
+    local nX       := 0 as numeric
+
+    ::jIndex   := jsonObject():new()
+    ::aByParty := {}
+    for nX := 1 to Len(aHistory)
+        aItem  := tdash.fin.u_historyItem(aHistory[nX][2], aHistory[nX][3], aHistory[nX][4], ::dToday)
+        cParty := "P" + aHistory[nX][1]
+        if !::jIndex:hasProperty(cParty)
+            aAdd(::aByParty, {})
+            ::jIndex[cParty] := Len(::aByParty)
+        endIf
+        aAdd(::aByParty[::jIndex[cParty]], aItem)
+        aAdd(aAll, aItem)
+        nTotal += aItem[3]
+    next nX
+
+    if cSide == "R"
+        ::nTitles := nTotal
+    endIf
+
+    if nTotal < MIN_HISTORY
+        // Sem histórico para estimar: considera o pagamento no vencimento, e o vencido, hoje
+        ::jIndex := jsonObject():new()
+        ::aPrior := Array(MAX_DELAY + 1)
+        aFill(::aPrior, 1)
+    else
+        ::aPrior := tdash.fin.u_payHazard(aAll, {})
+    endIf
+    ::aCurves := Array(Len(::aByParty))
+return
+
+/*/{Protheus.doc} curveOf
+Curva de pagamento de um cliente ou fornecedor, calculada na primeira vez que é pedida.
+@type method
+@author TDash
+@since 01/01/2027
+@param cCode, character, código
+@return array, curva de u_payHazard; a geral para quem não tem histórico
+/*/
+method curveOf(cCode as character) as array class TDashFinForecast
+    local aCurve := ::aPrior as array
+    local nParty := 0 as numeric
+
+    if ::jIndex:hasProperty("P" + cCode)
+        nParty := ::jIndex["P" + cCode]
+        if ::aCurves[nParty] == Nil
+            ::aCurves[nParty] := tdash.fin.u_payHazard(::aByParty[nParty], ::aPrior)
+        endIf
+        aCurve := ::aCurves[nParty]
+    endIf
+return aCurve
+
+/*/{Protheus.doc} u_historyItem
+Transforma uma linha do histórico em { dias de atraso, pago?, quantidade }.
+Pagamento antecipado conta como atraso zero. Título em aberto leva os dias desde o vencimento.
+@type user function
+@author TDash
+@since 01/01/2027
+@param cDue, character, vencimento real AAAAMMDD
+@param cPaid, character, data da baixa AAAAMMDD, vazia quando o título está em aberto
+@param nCount, numeric, quantidade de títulos
+@param dToday, date, data do servidor
+@return array, { dias, pago, quantidade }
+/*/
+User Function historyItem(cDue as character, cPaid as character, nCount as numeric, dToday as date) as array
+    local lPaid := !Empty(cPaid) as logical
+    local nDays := 0 as numeric
+
+    if lPaid
+        nDays := Max(0, tdash.core.u_daysBetween(SToD(cDue), SToD(cPaid)))
+    else
+        nDays := Max(0, tdash.core.u_daysBetween(SToD(cDue), dToday))
+    endIf
+return { nDays, lPaid, nCount }
+
+/*/{Protheus.doc} u_payHazard
+Chance de um título ser pago em cada dia de atraso, dado que ainda não foi pago (Kaplan-Meier).
+Com aPrior, a curva é puxada para a geral como se ela valesse PRIOR_TITLES títulos.
+@type user function
+@author TDash
+@since 01/01/2027
+@param aHistory, array, itens de u_historyItem
+@param aPrior, array, curva geral; vazio para calcular a própria curva geral
+@return array, chance de 0 a 1 para cada atraso de 0 a MAX_DELAY (posição = dias + 1)
+/*/
+User Function payHazard(aHistory as array, aPrior as array) as array
+    local aPaid   := Array(MAX_DELAY + 1) as array
+    local aEnter  := Array(MAX_DELAY + 1) as array
+    local aHazard := Array(MAX_DELAY + 1) as array
+    local nAtRisk := 0 as numeric
+    local nPrior  := 0 as numeric
+    local nDays   := 0 as numeric
+    local nX      := 0 as numeric
+
+    aFill(aPaid, 0)
+    aFill(aEnter, 0)
+    aFill(aHazard, 0)
+
+    if Len(aPrior) > 0
+        nPrior := PRIOR_TITLES
+    endIf
+
+    for nX := 1 to Len(aHistory)
+        nDays := aHistory[nX][1]
+        if nDays > MAX_DELAY
+            // Passou da janela sem pagar: esteve em aberto em todos os dias dela
+            nAtRisk += aHistory[nX][3]
+        elseIf aHistory[nX][2]
+            aPaid[nDays + 1]  += aHistory[nX][3]
+            aEnter[nDays + 1] += aHistory[nX][3]
+        elseIf nDays >= 1
+            // Em aberto há nDays dias: o dia de hoje ainda não terminou e não conta
+            aEnter[nDays] += aHistory[nX][3]
+        endIf
+    next nX
+
+    // Do maior atraso para o menor, acumulando quem ainda estava em aberto em cada dia
+    for nX := MAX_DELAY + 1 to 1 step -1
+        nAtRisk += aEnter[nX]
+        if nPrior > 0
+            aHazard[nX] := (aPaid[nX] + nPrior * aPrior[nX]) / (nAtRisk + nPrior)
+        elseIf nAtRisk > 0
+            aHazard[nX] := aPaid[nX] / nAtRisk
+        endIf
+    next nX
+return aHazard
+
+/*/{Protheus.doc} u_spreadTitle
+Distribui o saldo de um título pelos dias em que ele pode ser pago. A parte que não é paga no horizonte ou até
+MAX_DELAY dias de atraso fica fora.
+@type user function
+@author TDash
+@since 01/01/2027
+@param aFlow, array, valor de cada dia a partir de hoje (alterado)
+@param aHazard, array, curva de u_payHazard
+@param nDue, numeric, dias de hoje até o vencimento; negativo quando vencido
+@param nValue, numeric, saldo do título
+/*/
+User Function spreadTitle(aFlow as array, aHazard as array, nDue as numeric, nValue as numeric)
+    local nRest  := nValue as numeric
+    local nPaid  := 0 as numeric
+    local nDelay := Max(0, 0 - nDue) as numeric
+    local nX     := Max(0, nDue) + 1 as numeric
+
+    while nX <= Len(aFlow) .and. nDelay <= MAX_DELAY
+        nPaid     := nRest * aHazard[nDelay + 1]
+        aFlow[nX] += nPaid
+        nRest     -= nPaid
+        nDelay++
+        nX++
+    endDo
+return Nil
+
+/*/{Protheus.doc} u_unpaidChance
+Chance de um título continuar sem pagamento durante nDays dias, a contar do vencimento ou, se já venceu, de hoje.
+@type user function
+@author TDash
+@since 01/01/2027
+@param aHazard, array, curva de u_payHazard
+@param nLate, numeric, dias de atraso hoje; negativo quando ainda vai vencer
+@param nDays, numeric, janela
+@return numeric, 0 a 1
+/*/
+User Function unpaidChance(aHazard as array, nLate as numeric, nDays as numeric) as numeric
+    local nChance := 1 as numeric
+    local nStart  := Max(0, nLate) as numeric
+    local nX      := 0 as numeric
+
+    for nX := nStart to Min(nStart + nDays, MAX_DELAY)
+        nChance *= 1 - aHazard[nX + 1]
+    next nX
+return nChance

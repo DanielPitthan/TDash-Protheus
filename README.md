@@ -44,15 +44,18 @@ administrativo@azsistemas.tech.
 | `src/core/tdash.core.request.tlpp` | Classe `TDashRequest`: leitura de query string e path params |
 | `src/fin/tdash.fin.api.tlpp` | Classe `TDashFinApi`: `GET /tdash/v1/fin/{catalog,kpis,series/:id,breakdown/:id,list/:id}` |
 | `src/fin/tdash.fin.repository.tlpp` | Classe `TDashFinRepository`: consultas SE1, SE2, SE5, SE8, SA6 |
+| `src/fin/tdash.fin.forecast.tlpp` | Classe `TDashFinForecast`: fluxo de caixa provável e risco de atraso, pelo histórico de pagamento |
 | `src/fin/tdash.fin.party.api.tlpp` | Classe `TDashFinParty`: posição do cliente e do fornecedor (indicadores `fin.party_*`, chamados pela `TDashFinApi`); lê `MV_CREDCLI` |
 | `src/fin/tdash.fin.party.repository.tlpp` | Classe `TDashFinPartyRepository`: SA1, SA2, SE1, SE2, SE5 do cliente ou fornecedor |
 | `src/fin/tdash.fin.party.rules.tlpp` | `User Function`s sem banco: faixas de atraso, validação do código, junção das lojas |
 | `src/fat/tdash.fat.api.tlpp` | Classe `TDashFatApi`: `GET /tdash/v1/fat/{catalog,kpis,series/:id,breakdown/:id,list/:id}` |
 | `src/fat/tdash.fat.repository.tlpp` | Classe `TDashFatRepository`: SD2, SF2, SF4, SD1, SC6, SCT, SA1, SA3, SB1 |
+| `src/fat/tdash.fat.forecast.tlpp` | Classe `TDashFatForecast`: previsão de fechamento do mês |
 | `src/com/tdash.com.api.tlpp` | Classe `TDashComApi`: `GET /tdash/v1/com/{catalog,kpis,series/:id,breakdown/:id,list/:id}` |
 | `src/com/tdash.com.repository.tlpp` | Classe `TDashComRepository`: SD1, SF4, SC7, SC1, SA2, SB1 |
-| `src/est/tdash.est.api.tlpp` | Classe `TDashEstApi`: `GET /tdash/v1/est/{catalog,kpis,series/:id,breakdown/:id,list/:id}`; lê `MV_TDSEMMV` e `MV_TDVALID` |
-| `src/est/tdash.est.repository.tlpp` | Classe `TDashEstRepository`: SB1, SB2, SB8, SB9, SBM, SD2, SD3, SF4 |
+| `src/est/tdash.est.api.tlpp` | Classe `TDashEstApi`: `GET /tdash/v1/est/{catalog,kpis,series/:id,breakdown/:id,list/:id}`; lê `MV_TDSEMMV`, `MV_TDVALID` e `MV_TDRUPT` |
+| `src/est/tdash.est.repository.tlpp` | Classe `TDashEstRepository`: SB1, SB2, SB8, SB9, SBM, SC2, SC7, SD2, SD3, SF4 |
+| `src/est/tdash.est.stockout.tlpp` | Classe `TDashEstStockout`: previsão de ruptura por produto |
 | `src/est/tdash.est.abc.tlpp` | `User Function` da classificação ABC (80/15/5%) |
 | `src/pcp/tdash.pcp.api.tlpp` | Classe `TDashPcpApi`: `GET /tdash/v1/pcp/{catalog,kpis,series/:id,breakdown/:id,list/:id}` |
 | `src/pcp/tdash.pcp.repository.tlpp` | Classe `TDashPcpRepository`: SC2, SD3, SD4, SH6, SH1, SB1; lê `MV_TPHR` |
@@ -154,10 +157,11 @@ appserver.exe -console -consolelog -run=tlpp.probat.run -env=NOME_DO_AMBIENTE
 ## Parâmetros opcionais (SX6)
 
 Todos têm valor padrão no código e só precisam ser criados para mudar o padrão: `MV_TDINADD`,
-`MV_TDDIASV`, `MV_TDTOPN`, `MV_TDSEMMV`, `MV_TDVALID`, `MV_TDMINGR`, `MV_TDCATEX`, `MV_TDROTEX` e `MV_TDRTCURL` (ver o catálogo de
+`MV_TDDIASV`, `MV_TDTOPN`, `MV_TDSEMMV`, `MV_TDVALID`, `MV_TDRUPT`, `MV_TDMINGR`, `MV_TDCATEX`, `MV_TDROTEX` e `MV_TDRTCURL` (ver o catálogo de
 indicadores). Hoje a API lê:
 
-- no Estoque, `MV_TDSEMMV` (dias sem movimento, padrão 180) e `MV_TDVALID` (janela de lotes a vencer, padrão 30);
+- no Estoque, `MV_TDSEMMV` (dias sem movimento, padrão 180), `MV_TDVALID` (janela de lotes a vencer, padrão 30) e
+  `MV_TDRUPT` (horizonte da previsão de ruptura, padrão 30);
 - no RH, `MV_TDMINGR` (grupo mínimo da LGPD, padrão 5), `MV_TDCATEX` (categorias fora do quadro, padrão `A,P`) e
   `MV_TDROTEX` (roteiros fora da folha, padrão `ADI,131,AUT`);
 - no Fiscal, `MV_TDRTCURL` (endereço da calculadora da reforma tributária, padrão a API pública de testes da Receita;

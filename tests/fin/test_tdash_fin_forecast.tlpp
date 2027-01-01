@@ -1,0 +1,121 @@
+#include "tlpp-core.th"
+#include "tlpp-probat.th"
+
+namespace tests.fin
+
+/*/{Protheus.doc} test_tdash_fin_forecast
+Testes PROBAT do fluxo de caixa provável (sem banco): atraso do histórico, curva de pagamento e distribuição do título.
+@type class
+@author TDash
+@since 01/01/2027
+/*/
+@TestFixture()
+Class test_tdash_fin_forecast
+    Public Method New() as Object
+
+    @Test('historyItem: atraso, antecipado e em aberto')
+    Public Method historyItem_Delays() as Logical
+
+    @Test('payHazard: título em aberto reduz a chance de pagamento')
+    Public Method payHazard_OpenTitles_LowerTheChance() as Logical
+
+    @Test('payHazard: cliente com pouco histórico fica perto da curva geral')
+    Public Method payHazard_FewTitles_StaysNearPrior() as Logical
+
+    @Test('spreadTitle: título a vencer e título vencido')
+    Public Method spreadTitle_DueAndOverdue() as Logical
+
+    @Test('spreadTitle: vencido além da janela não entra')
+    Public Method spreadTitle_TooOld_IsIgnored() as Logical
+
+    @Test('unpaidChance: a vencer, vencido e perto do fim da janela')
+    Public Method unpaidChance_Windows() as Logical
+EndClass
+
+Method New() as Object Class test_tdash_fin_forecast
+Return Self
+
+Method historyItem_Delays() as Logical Class test_tdash_fin_forecast
+    Local dToday := SToD("20270131") as Date
+    Local aItem  := tdash.fin.u_historyItem("20270110", "20270115", 2, dToday) as Array
+
+    tlpp.probat.assertEquals(aItem[1], 5)
+    tlpp.probat.assertEquals(aItem[2], .T.)
+    tlpp.probat.assertEquals(aItem[3], 2)
+
+    aItem := tdash.fin.u_historyItem("20270110", "20270105", 1, dToday)
+    tlpp.probat.assertEquals(aItem[1], 0)
+
+    aItem := tdash.fin.u_historyItem("20270110", "", 1, dToday)
+    tlpp.probat.assertEquals(aItem[1], 21)
+    tlpp.probat.assertEquals(aItem[2], .F.)
+Return .T.
+
+Method payHazard_OpenTitles_LowerTheChance() as Logical Class test_tdash_fin_forecast
+    // 2 pagos no vencimento, 1 pago com 2 dias e 1 em aberto há 2 dias (não pago nos dias 0 e 1)
+    Local aHazard := tdash.fin.u_payHazard({ { 0, .T., 2 }, { 2, .T., 1 }, { 2, .F., 1 } }, {}) as Array
+
+    tlpp.probat.assertEquals(Len(aHazard), 181)
+    tlpp.probat.assertEquals(aHazard[1], 0.5)
+    tlpp.probat.assertEquals(aHazard[2], 0)
+    tlpp.probat.assertEquals(aHazard[3], 1)
+    tlpp.probat.assertEquals(aHazard[4], 0)
+Return .T.
+
+Method payHazard_FewTitles_StaysNearPrior() as Logical Class test_tdash_fin_forecast
+    Local aPrior  := Array(181) as Array
+    Local aHazard := {} as Array
+
+    aFill(aPrior, 0.2)
+    // 1 título pago no vencimento: (1 + 5 * 0,2) / (1 + 5)
+    aHazard := tdash.fin.u_payHazard({ { 0, .T., 1 } }, aPrior)
+    tlpp.probat.assertEquals(Round(aHazard[1], 4), 0.3333)
+    tlpp.probat.assertEquals(Round(aHazard[2], 4), 0.2)
+Return .T.
+
+Method spreadTitle_DueAndOverdue() as Logical Class test_tdash_fin_forecast
+    Local aFlow   := { 0, 0, 0, 0 } as Array
+    Local aHazard := Array(181) as Array
+
+    aFill(aHazard, 0)
+    aHazard[1] := 0.5
+    aHazard[3] := 1
+
+    // Vence amanhã: metade no vencimento e o resto 2 dias depois
+    tdash.fin.u_spreadTitle(aFlow, aHazard, 1, 100)
+    tlpp.probat.assertEquals(aFlow[1], 0)
+    tlpp.probat.assertEquals(aFlow[2], 50)
+    tlpp.probat.assertEquals(aFlow[3], 0)
+    tlpp.probat.assertEquals(aFlow[4], 50)
+
+    // Vencido há 1 dia: entra amanhã, quando completa 2 dias
+    aFlow := { 0, 0, 0, 0 }
+    tdash.fin.u_spreadTitle(aFlow, aHazard, -1, 100)
+    tlpp.probat.assertEquals(aFlow[1], 0)
+    tlpp.probat.assertEquals(aFlow[2], 100)
+Return .T.
+
+Method spreadTitle_TooOld_IsIgnored() as Logical Class test_tdash_fin_forecast
+    Local aFlow   := { 0, 0 } as Array
+    Local aHazard := Array(181) as Array
+
+    aFill(aHazard, 1)
+    tdash.fin.u_spreadTitle(aFlow, aHazard, -181, 100)
+    tlpp.probat.assertEquals(aFlow[1], 0)
+    tlpp.probat.assertEquals(aFlow[2], 0)
+Return .T.
+
+Method unpaidChance_Windows() as Logical Class test_tdash_fin_forecast
+    Local aHazard := Array(181) as Array
+
+    aFill(aHazard, 0)
+    aHazard[1] := 0.5
+    aHazard[6] := 0.5
+
+    // A vencer: conta do vencimento em diante, qualquer que seja a data
+    tlpp.probat.assertEquals(tdash.fin.u_unpaidChance(aHazard, -10, 30), 0.25)
+    tlpp.probat.assertEquals(tdash.fin.u_unpaidChance(aHazard, 0, 30), 0.25)
+    // Vencido há 1 dia: a chance do dia do vencimento já passou
+    tlpp.probat.assertEquals(tdash.fin.u_unpaidChance(aHazard, 1, 30), 0.5)
+    tlpp.probat.assertEquals(tdash.fin.u_unpaidChance(aHazard, 180, 30), 1)
+Return .T.

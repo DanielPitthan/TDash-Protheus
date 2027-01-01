@@ -171,7 +171,8 @@ paths:
       tags: [modules]
       summary: Série temporal de um indicador
       description: |
-        Sem datas, fin.cashflow_projection usa de hoje até hoje + 30 dias. As séries do RH são sempre mensais
+        Sem datas, fin.cashflow_projection e fin.cashflow_probable usam de hoje até hoje + 30 dias.
+        fin.cashflow_probable começa sempre hoje e aceita dateTo até 90 dias à frente. As séries do RH são sempre mensais
         (competências fechadas na folha). gpe.overtime exige overtimeCodes.
       parameters:
         - $ref: '#/components/parameters/Module'
@@ -203,6 +204,7 @@ paths:
       description: |
         Contabilidade (ctb.income_statement, ctb.balance_sheet): exige view; o período vale por meses inteiros e a
         resposta traz dateFrom/dateTo (e compareFrom/compareTo com comparação). Sem visão ou com visão inexistente: 422.
+        fat.month_forecast prevê sempre o mês corrente e ignora o período.
         RH: grupos com menos de MV_TDMINGR pessoas vão para "Outros"; total abaixo do mínimo devolve items vazio e
         um aviso em warnings.
       parameters:
@@ -497,6 +499,7 @@ components:
         warnings:
           type: array
           items: { type: string }
+        targetChance: { type: number, minimum: 0, maximum: 100, description: 'Só fat.month_forecast: chance de bater a meta' }
         dateFrom: { type: string, format: date, description: Período efetivo (meses inteiros) }
         dateTo: { type: string, format: date }
         compareFrom: { type: string, format: date }

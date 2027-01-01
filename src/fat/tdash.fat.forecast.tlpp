@@ -1,0 +1,262 @@
+#include 'tlpp-core.th'
+#include 'totvs.ch'
+
+namespace tdash.fat
+
+// Meses fechados usados como histórico
+#define HISTORY_MONTHS 24
+// Meses da média que representa o nível atual de vendas
+#define LEVEL_MONTHS   3
+// Mínimo de meses conferidos para mostrar a previsão
+#define MIN_SAMPLES    6
+// Limites da faixa provável (percentis dos erros passados)
+#define RANGE_LOW      0.10
+#define RANGE_HIGH     0.90
+
+/*/{Protheus.doc} TDashFatForecast
+Previsão do faturamento do mês corrente e chance de bater a meta. Junta o realizado até ontem com a média dos últimos
+meses; a faixa vem do erro que a mesma conta teria cometido em cada mês passado, no mesmo ponto do mês.
+Regras: docs/10-catalogo-de-indicadores.md (seção Faturamento).
+@type class
+@author TDash
+@since 01/01/2027
+/*/
+class TDashFatForecast
+    private data oRepo as object
+
+    public method new(oRepo as object)
+    public method month(dToday as date) as json
+    private method monthTotals(aDays as array, cMonth as character, cStart as character) as array
+endclass
+
+/*/{Protheus.doc} new
+Construtor.
+@type method
+@author TDash
+@since 01/01/2027
+@param oRepo, object, TDashFatRepository
+/*/
+method new(oRepo as object) class TDashFatForecast
+    ::oRepo := oRepo
+return self
+
+/*/{Protheus.doc} month
+Previsão do mês de dToday.
+@type method
+@author TDash
+@since 01/01/2027
+@param dToday, date, hoje
+@return json, { valid, realized, expected, low, high, target, chance }; chance só existe com meta cadastrada
+/*/
+method month(dToday as date) as json class TDashFatForecast
+    local aDays   := {} as array
+    local aMonths := {} as array
+    local aTotals := {} as array
+    local cMonth  := Left(DToS(dToday), 6) as character
+    local dMonth  := FirstDate(dToday) as date
+    local jResult as json
+    local nLeft   := tdash.fat.u_businessDays(dToday, LastDay(dToday)) as numeric
+    local nTarget := ::oRepo:target(FirstDate(dToday), LastDay(dToday)) as numeric
+    local nX      := 0 as numeric
+
+    for nX := 1 to HISTORY_MONTHS
+        dMonth := FirstDate(DaySub(dMonth, 1))
+    next nX
+    aDays := ::oRepo:revenueByDay(dMonth, dToday)
+
+    for nX := 1 to HISTORY_MONTHS
+        aTotals := ::monthTotals(aDays, Left(DToS(dMonth), 6), DToS(tdash.fat.u_lastBusinessDays(dMonth, nLeft)))
+        // Os meses antes da primeira venda não são histórico
+        if Len(aMonths) > 0 .or. aTotals[1] > 0
+            aAdd(aMonths, aTotals)
+        endIf
+        dMonth := DaySum(LastDay(dMonth), 1)
+    next nX
+
+    // O dia de hoje ainda não terminou: conta como dia que falta
+    aTotals := ::monthTotals(aDays, cMonth, DToS(dToday))
+    jResult := tdash.fat.u_closeForecast(aMonths, aTotals[2], aTotals[1], nTarget)
+    jResult["realized"] := aTotals[1]
+    jResult["target"]   := nTarget
+return jResult
+
+/*/{Protheus.doc} monthTotals
+Total do mês e quanto dele foi vendido antes de cStart.
+@type method
+@author TDash
+@since 01/01/2027
+@param aDays, array, { { data AAAAMMDD, valor }, ... }
+@param cMonth, character, AAAAMM
+@param cStart, character, AAAAMMDD
+@return array, { total, vendido antes de cStart }
+/*/
+method monthTotals(aDays as array, cMonth as character, cStart as character) as array class TDashFatForecast
+    local nTotal := 0 as numeric
+    local nDone  := 0 as numeric
+    local nX     := 0 as numeric
+
+    for nX := 1 to Len(aDays)
+        if Left(aDays[nX][1], 6) == cMonth
+            nTotal += aDays[nX][2]
+            if aDays[nX][1] < cStart
+                nDone += aDays[nX][2]
+            endIf
+        endIf
+    next nX
+return { nTotal, nDone }
+
+/*/{Protheus.doc} u_businessDays
+Quantidade de dias úteis no intervalo (DataValida: fim de semana e feriados da tabela 63).
+@type user function
+@author TDash
+@since 01/01/2027
+@param dFrom, date, início
+@param dTo, date, fim
+@return numeric, dias úteis
+/*/
+User Function businessDays(dFrom as date, dTo as date) as numeric
+    local dDay  := dFrom as date
+    local nDays := 0 as numeric
+
+    while dDay <= dTo
+        if DataValida(dDay, .T.) == dDay
+            nDays++
+        endIf
+        dDay := DaySum(dDay, 1)
+    endDo
+return nDays
+
+/*/{Protheus.doc} u_lastBusinessDays
+Primeiro dos últimos nDays dias úteis do mês. Alinha os meses pelo fim, onde as vendas costumam se concentrar.
+@type user function
+@author TDash
+@since 01/01/2027
+@param dMonth, date, qualquer dia do mês
+@param nDays, numeric, dias úteis que faltam
+@return date, data; o dia 1 quando o mês tem menos dias úteis e o dia seguinte ao fim do mês com nDays = 0
+/*/
+User Function lastBusinessDays(dMonth as date, nDays as numeric) as date
+    local dDay   := DaySum(LastDay(dMonth), 1) as date
+    local dFirst := FirstDate(dMonth) as date
+    local nCount := 0 as numeric
+
+    while nCount < nDays .and. dDay > dFirst
+        dDay := DaySub(dDay, 1)
+        if DataValida(dDay, .T.) == dDay
+            nCount++
+        endIf
+    endDo
+return dDay
+
+/*/{Protheus.doc} u_closeForecast
+Conta da previsão, sem banco. Previsto = realizado + (1 - s) x ((1 - s) x nível + realizado), em que s é a parte do mês
+que costuma estar vendida neste ponto e nível é a média dos últimos 3 meses (método de Benktander): no começo do mês pesa
+o nível, e no fim, o ritmo do próprio mês.
+@type user function
+@author TDash
+@since 01/01/2027
+@param aMonths, array, meses fechados em ordem: { { total, vendido até o mesmo ponto }, ... }
+@param nDone, numeric, vendido no mês até ontem
+@param nNow, numeric, vendido no mês até agora
+@param nTarget, numeric, meta do mês; 0 sem meta
+@return json, { valid, expected, low, high, chance }
+/*/
+User Function closeForecast(aMonths as array, nDone as numeric, nNow as numeric, nTarget as numeric) as json
+    local jResult := jsonObject():new() as json
+    local aErrors := {} as array
+    local aFinal  := {} as array
+    local nRest   := 0 as numeric
+    local nHits   := 0 as numeric
+    local nX      := 0 as numeric
+
+    jResult["valid"] := .F.
+
+    for nX := LEVEL_MONTHS + 1 to Len(aMonths)
+        if aMonths[nX][1] > 0
+            nRest := restOfMonth(aMonths, nX, aMonths[nX][2])
+            if nRest > 0
+                aAdd(aErrors, (aMonths[nX][1] - aMonths[nX][2]) / nRest)
+            else
+                aAdd(aErrors, 1)
+            endIf
+        endIf
+    next nX
+
+    if Len(aErrors) >= MIN_SAMPLES
+        nRest := restOfMonth(aMonths, Len(aMonths) + 1, nDone)
+        for nX := 1 to Len(aErrors)
+            aAdd(aFinal, nDone + nRest * aErrors[nX])
+            if aFinal[nX] >= nTarget
+                nHits++
+            endIf
+        next nX
+
+        jResult["valid"]    := .T.
+        jResult["expected"] := Round(Max(nNow, tdash.fat.u_percentile(aFinal, 0.5)), 2)
+        jResult["low"]      := Round(Max(nNow, tdash.fat.u_percentile(aFinal, RANGE_LOW)), 2)
+        jResult["high"]     := Round(Max(nNow, tdash.fat.u_percentile(aFinal, RANGE_HIGH)), 2)
+        if nTarget > 0
+            if nNow >= nTarget
+                jResult["chance"] := 100
+            else
+                // Meio acerto a mais: com poucos meses, não afirma 0% nem 100%
+                jResult["chance"] := Round(100 * (nHits + 0.5) / (Len(aFinal) + 1), 0)
+            endIf
+        endIf
+    endIf
+return jResult
+
+/*/{Protheus.doc} u_percentile
+Percentil com interpolação linear.
+@type user function
+@author TDash
+@since 01/01/2027
+@param aValues, array, números
+@param nShare, numeric, 0 a 1
+@return numeric, valor; 0 sem números
+/*/
+User Function percentile(aValues as array, nShare as numeric) as numeric
+    local aSorted := aClone(aValues) as array
+    local nResult := 0 as numeric
+    local nPos    := 0 as numeric
+    local nLow    := 0 as numeric
+
+    if Len(aSorted) > 0
+        aSort(aSorted, , , {|a, b| a < b})
+        nPos    := (Len(aSorted) - 1) * nShare + 1
+        nLow    := Int(nPos)
+        nResult := aSorted[nLow]
+        if nLow < Len(aSorted)
+            nResult += (aSorted[nLow + 1] - aSorted[nLow]) * (nPos - nLow)
+        endIf
+    endIf
+return nResult
+
+/*/{Protheus.doc} restOfMonth
+Quanto falta vender no mês nMonth, com o nível dos 3 meses anteriores e a parte típica dos outros meses.
+@type static function
+@author TDash
+@since 01/01/2027
+@param aMonths, array, meses fechados
+@param nMonth, numeric, posição do mês previsto; Len + 1 para o mês corrente
+@param nDone, numeric, vendido nele até o ponto
+@return numeric, valor que falta
+/*/
+static function restOfMonth(aMonths as array, nMonth as numeric, nDone as numeric) as numeric
+    local aShares := {} as array
+    local nLevel  := 0 as numeric
+    local nShare  := 0 as numeric
+    local nX      := 0 as numeric
+
+    for nX := 1 to Len(aMonths)
+        // O próprio mês fica fora, para a conferência não usar o resultado dele
+        if nX <> nMonth .and. aMonths[nX][1] > 0
+            aAdd(aShares, aMonths[nX][2] / aMonths[nX][1])
+        endIf
+    next nX
+    nShare := tdash.fat.u_percentile(aShares, 0.5)
+
+    for nX := nMonth - LEVEL_MONTHS to nMonth - 1
+        nLevel += aMonths[nX][1] / LEVEL_MONTHS
+    next nX
+return (1 - nShare) * ((1 - nShare) * nLevel + nDone)

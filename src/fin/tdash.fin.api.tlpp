@@ -9,6 +9,7 @@
 
 #define DEFAULT_DUE_DAYS  30
 #define DEFAULT_LATE_DAYS 30
+#define MAX_FORECAST_DAYS 90
 #define DEFAULT_TOP       10
 #define DEFAULT_PAGE_SIZE 20
 
@@ -145,6 +146,8 @@ return .T.
 /*/{Protheus.doc} getSeries
 GET /tdash/v1/fin/series/:id?dateFrom&dateTo&grain=day|week|month
 fin.cashflow_projection: a receber, a pagar e saldo projetado (padrão: hoje até hoje + 30).
+fin.cashflow_probable: saldo contratado (tudo pago no vencimento) e provável (atraso de cada cliente), de hoje até
+dateTo (padrão: hoje + 30; máximo: 90 dias).
 fin.cash_realized: entradas e saídas realizadas (padrão: mês corrente).
 @type method
 @author TDash
@@ -191,8 +194,8 @@ method getSeries() class TDashFinApi
         return .T.
     endIf
 
-    // Projeção começa hoje e vai 30 dias à frente quando o período não é informado
-    if cId == "fin.cashflow_projection" .and. Empty(cFrom) .and. Empty(cTo)
+    // Projeções começam hoje e vão 30 dias à frente quando o período não é informado
+    if (cId == "fin.cashflow_projection" .or. cId == "fin.cashflow_probable") .and. Empty(cFrom) .and. Empty(cTo)
         cFrom := DToS(dToday)
         cTo   := DToS(dToday + DEFAULT_DUE_DAYS)
     endIf
@@ -201,9 +204,16 @@ method getSeries() class TDashFinApi
         oHelper:badRequest(oPeriod:cError)
         return .T.
     endIf
+    if cId == "fin.cashflow_probable" .and. (oPeriod:dFrom != dToday .or. oPeriod:dTo > DaySum(dToday, MAX_FORECAST_DAYS))
+        oHelper:badRequest("O fluxo provável começa hoje e vai até 90 dias à frente.")
+        return .T.
+    endIf
 
     TRY
-        if cId == "fin.cashflow_projection"
+        if cId == "fin.cashflow_probable"
+            probableSeries(oRepo, dToday, oPeriod:dTo, cGrain, jBody)
+            aPoints := jBody["points"]
+        elseIf cId == "fin.cashflow_projection"
             aIn   := tdash.core.u_groupRows(oRepo:projection("R", oPeriod:dFrom, oPeriod:dTo), cGrain)
             aOut  := tdash.core.u_groupRows(oRepo:projection("P", oPeriod:dFrom, oPeriod:dTo), cGrain)
             aKeys := tdash.core.u_mergeKeys(aIn, aOut)
@@ -380,8 +390,17 @@ method getList() class TDashFinApi
     aAdd(aColumns, tdash.core.u_jsonColumn("daysLate", "Atraso", "DAYS"))
     aAdd(aColumns, tdash.core.u_jsonColumn("balance", "Saldo", "BRL"))
 
+    if cId == "fin.collection_risk"
+        aAdd(aColumns, tdash.core.u_jsonColumn("risk", "Chance de atraso", "PCT"))
+        aAdd(aColumns, tdash.core.u_jsonColumn("atRisk", "Valor em risco", "BRL"))
+    endIf
+
     TRY
-        jBody := oRepo:overdueTitles(cSide, Date(), nPage, nPageSize)
+        if cId == "fin.collection_risk"
+            jBody := riskPage(TDashFinForecast():new(oRepo, Date()):titlesAtRisk(), Date(), nPage, nPageSize)
+        else
+            jBody := oRepo:overdueTitles(cSide, Date(), nPage, nPageSize)
+        endIf
         jBody["columns"] := aColumns
 
         oHelper:setCacheHeaders(aDef[6])
@@ -427,12 +446,97 @@ method kpiValue(cId as character, dFrom as date, dTo as date, dToday as date) as
             if nOpen > 0
                 nValue := (oRepo:titleBalance("R", "late", dToday, DEFAULT_LATE_DAYS) / nOpen) * 100
             endIf
+        case cId == "fin.collection_risk"
+            nValue := tdash.core.u_sumColumn(TDashFinForecast():new(oRepo, dToday):titlesAtRisk(), 6)
         case cId == "fin.dso"
             nValue := oRepo:averageTerm("R", dFrom, dTo)
         case cId == "fin.dpo"
             nValue := oRepo:averageTerm("P", dFrom, dTo)
     endCase
 return nValue
+
+/*/{Protheus.doc} riskPage
+Página da lista fin.collection_risk.
+@type static function
+@author TDash
+@since 01/01/2027
+@param aRows, array, retorno de TDashFinForecast:titlesAtRisk
+@param dToday, date, hoje
+@param nPage, numeric, página (a partir de 1)
+@param nPageSize, numeric, itens por página
+@return json, { items, hasNext, total }
+/*/
+static function riskPage(aRows as array, dToday as date, nPage as numeric, nPageSize as numeric) as json
+    local jResult := jsonObject():new() as json
+    local jItem   as json
+    local aItems  := {} as array
+    local nX      := 0 as numeric
+
+    for nX := (nPage - 1) * nPageSize + 1 to Min(nPage * nPageSize, Len(aRows))
+        jItem := jsonObject():new()
+        jItem["document"] := aRows[nX][1]
+        jItem["party"]    := aRows[nX][2]
+        jItem["dueDate"]  := Transform(aRows[nX][3], "@R 9999-99-99")
+        jItem["daysLate"] := Max(0, tdash.core.u_daysBetween(SToD(aRows[nX][3]), dToday))
+        jItem["balance"]  := Round(aRows[nX][4], 2)
+        jItem["risk"]     := Round(aRows[nX][5] * 100, 1)
+        jItem["atRisk"]   := Round(aRows[nX][6], 2)
+        aAdd(aItems, jItem)
+    next nX
+
+    jResult["items"]   := aItems
+    jResult["total"]   := Len(aRows)
+    jResult["hasNext"] := (nPage * nPageSize) < Len(aRows)
+return jResult
+
+/*/{Protheus.doc} probableSeries
+Saldo acumulado a partir do saldo bancário de hoje, nas duas curvas. Contratado: tudo que vence é pago no vencimento, e
+o vencido fica fora (igual a fin.cashflow_projection). Provável: TDashFinForecast, com o vencido de até 180 dias.
+@type static function
+@author TDash
+@since 01/01/2027
+@param oRepo, object, TDashFinRepository
+@param dToday, date, hoje
+@param dTo, date, último dia
+@param cGrain, character, day | week | month
+@param jBody, json, resposta: recebe series, points e, sem histórico suficiente, warnings
+/*/
+static function probableSeries(oRepo as object, dToday as date, dTo as date, cGrain as character, jBody as json)
+    local oForecast  := TDashFinForecast():new(oRepo, dToday) as object
+    local nDays      := tdash.core.u_daysBetween(dToday, dTo) as numeric
+    local aIn        := oForecast:expectedFlow("R", nDays) as array
+    local aOut       := {} as array
+    local aDueIn     := {} as array
+    local aDueOut    := {} as array
+    local aPoints    := {} as array
+    local cKey       := "" as character
+    local nProbable  := 0 as numeric
+    local nContract  := 0 as numeric
+    local nX         := 0 as numeric
+
+    if oForecast:hasHistory()
+        aIn     := tdash.core.u_groupRows(aIn, cGrain)
+        aOut    := tdash.core.u_groupRows(oForecast:expectedFlow("P", nDays), cGrain)
+        aDueIn  := tdash.core.u_groupRows(oRepo:projection("R", dToday, dTo), cGrain)
+        aDueOut := tdash.core.u_groupRows(oRepo:projection("P", dToday, dTo), cGrain)
+
+        nProbable := tdash.core.u_sumColumn(oRepo:bankBalances(dToday), 3)
+        nContract := nProbable
+        // expectedFlow devolve todos os dias: as duas curvas têm os mesmos pontos
+        for nX := 1 to Len(aIn)
+            cKey      := aIn[nX][1]
+            nContract += tdash.core.u_valueOf(aDueIn, cKey) - tdash.core.u_valueOf(aDueOut, cKey)
+            nProbable += aIn[nX][2] - tdash.core.u_valueOf(aOut, cKey)
+            aAdd(aPoints, tdash.core.u_jsonPoint(cKey, nContract, "contracted"))
+            aAdd(aPoints, tdash.core.u_jsonPoint(cKey, nProbable, "probable"))
+        next nX
+    else
+        jBody["warnings"] := { "Ainda há poucos títulos no último ano para estimar o atraso dos clientes." }
+    endIf
+
+    jBody["series"] := { "contracted", "probable" }
+    jBody["points"] := aPoints
+return Nil
 
 /*/{Protheus.doc} finCatalog
 Catálogo do Financeiro: { id, tipos, título, unidade, sentido, ttl }.
@@ -451,9 +555,11 @@ return {;
     { "fin.payable_overdue",       { "kpi" },              "A pagar vencido",               "BRL",  "down_is_good", TTL_OP  },;
     { "fin.payable_due",           { "kpi" },              "A pagar em 30 dias",            "BRL",  "neutral",      TTL_OP  },;
     { "fin.default_rate",          { "kpi" },              "Inadimplência",                 "PCT",  "down_is_good", TTL_TAT },;
+    { "fin.collection_risk",       { "kpi", "list" },      "A receber em risco",            "BRL",  "down_is_good", TTL_TAT },;
     { "fin.dso",                   { "kpi" },              "Prazo médio de recebimento",    "DAYS", "down_is_good", TTL_EST },;
     { "fin.dpo",                   { "kpi" },              "Prazo médio de pagamento",      "DAYS", "up_is_good",   TTL_EST },;
     { "fin.cashflow_projection",   { "series" },           "Fluxo de caixa projetado",      "BRL",  "up_is_good",   TTL_TAT },;
+    { "fin.cashflow_probable",     { "series" },           "Fluxo de caixa provável",       "BRL",  "up_is_good",   TTL_TAT },;
     { "fin.cash_realized",         { "series" },           "Entradas e saídas realizadas",  "BRL",  "up_is_good",   TTL_TAT },;
     { "fin.aging_receivable",      { "breakdown" },        "Vencidos a receber por atraso", "BRL",  "down_is_good", TTL_TAT },;
     { "fin.aging_payable",         { "breakdown" },        "Vencidos a pagar por atraso",   "BRL",  "down_is_good", TTL_TAT },;
