@@ -3,6 +3,13 @@
 Do mais recente para o mais antigo. Cada linha diz o que mudou para quem mantém os fontes. O porquê de cada regra
 está no [catálogo de indicadores](10-catalogo-de-indicadores.md).
 
+## 2027-01-01
+
+| Módulo | Mudança | Fontes |
+|---|---|---|
+| Núcleo, FAT, PCP, GPE | **Comparação do período em andamento**: o mês corrente era comparado com os dias anteriores já completos, o que mostrava queda falsa no começo do mês. Agora compara até o mesmo dia, e mês encerrado compara com o mês anterior inteiro. Regras próprias para meta de vendas, atingimento do plano e absenteísmo | `core/tdash.core.period`, `fat/tdash.fat.api`, `pcp/tdash.pcp.api`, `gpe/tdash.gpe.api`; teste `tests/core/test_tdash_core` |
+| Núcleo | **Origem dos dados do cartão** (`scope`): diz quais filiais compartilham os mesmos registros, para a visão consolidada do app somar sem repetir | `core/tdash.core.scope` (novo), `core/tdash.core.indicators`; teste `tests/core/test_tdash_core_scope` |
+
 ## 2026-12-20
 
 | Módulo | Mudança | Fontes |

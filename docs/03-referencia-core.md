@@ -6,6 +6,7 @@ O núcleo tem o que é comum a todos os módulos. Para customizar, use estas pe�
 | Fonte | Conteúdo |
 |---|---|
 | `tdash.core.request.tlpp` | `TDashRequest`: leitura da query string e do path |
+| `tdash.core.scope.tlpp` | Origem dos dados do cartão, para somar filiais sem repetir valores |
 | `tdash.core.period.tlpp` | `TDashPeriod`: período, comparação e validação das datas |
 | `tdash.core.query.tlpp` | `TDashQuery`: consultas com bind |
 | `tdash.core.responsehelper.tlpp` | `TDashResponseHelper`: JSON de sucesso e de erro, cache, data/hora |
@@ -49,7 +50,9 @@ endIf
 | `cCompare` | `character` | `none`, `prev` ou `yoy` |
 | `cError` | `character` | Mensagem do problema (para o `badRequest`) |
 | `hasCompare()` | `logical` | `.T.` com `prev` ou `yoy` |
-| `compareFrom()`, `compareTo()` | `date` | `prev`: o período imediatamente anterior, com a mesma quantidade de dias. `yoy`: as mesmas datas do ano anterior. Sem comparação: data vazia |
+| `compareFrom()`, `compareTo()` | `date` | `prev`: meses de calendário, a mesma quantidade de meses antes; outros intervalos, os dias logo antes. `yoy`: as mesmas datas do ano anterior. Em andamento, param no mesmo dia. Sem comparação: data vazia |
+| `compareFullTo()` | `date` | Fim do período de comparação inteiro, sem parar no dia de hoje (ex.: meta de vendas) |
+| `isRunning()`, `effectiveTo()` | `logical`, `date` | Se o período termina depois de hoje; último dia que já aconteceu |
 
 Para períodos em **meses inteiros**, use as regras do módulo: `tdash.ctb.u_monthPeriod` (Contabilidade) e
 `tdash.gpe.u_payrollMonths` (RH).
@@ -141,7 +144,9 @@ Cada módulo tem uma função estática que devolve o catálogo. Cada linha do c
 |---|---|---|
 | `u_findIndicator(aCatalogo, cId, cTipo)` | `array` | A linha do catálogo, ou `{}` se o id não existe ou não aceita o tipo. Use para responder `404` |
 | `u_catalogItems(aCatalogo)` | `array` de json | Itens da rota `/catalog` |
-| `u_kpiItem(aDef, nValor, lCompara, cModo, nAnterior, cTimestamp)` | `json` | Cartão completo de `kpis`: `id`, `title`, `unit`, `direction`, `value` (2 casas), `compare` (com `deltaPct`, `null` quando a base é 0), `generatedAt`, `ttl` |
+| `u_kpiItem(aDef, nValor, lCompara, cModo, nAnterior, cTimestamp)` | `json` | Cartão completo de `kpis`: `id`, `title`, `unit`, `direction`, `value` (2 casas), `compare` (com `deltaPct`, `null` quando a base é 0), `generatedAt`, `ttl` e, nos cartões da visão consolidada, `scope` |
+| `u_kpiScope(cId)` | `array` | Chaves de origem do cartão na filial atual (MD5 da tabela física e do campo filial). Chaves iguais em duas filiais: os mesmos registros, que entram uma vez só na soma. Está em `tdash.core.scope.tlpp` |
+| `u_scopeTables(cId)` | `array` | Tabelas que formam o valor do cartão. Mudou a tabela da consulta, mude aqui também |
 | `u_jsonItem(cChave, cRotulo, nValor)` | `json` | Item de `breakdown` `{ key, label, value }` (aparados, valor com 2 casas) |
 | `u_jsonPoint(cX, nY, cSerie)` | `json` | Ponto de série `{ x, y, s }` |
 | `u_jsonColumn(cChave, cRotulo, cTipo)` | `json` | Coluna de lista `{ key, label, type }` |

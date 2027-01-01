@@ -16,12 +16,18 @@ Class TDashPeriod
     Public Data dTo      as Date
     Public Data cCompare as Character
     Public Data cError   as Character
+    Public Data dToday   as Date
 
     Public Method New() as Object
     Public Method fromQuery(cFrom as Character, cTo as Character, cCompare as Character, dToday as Date) as Logical
     Public Method hasCompare() as Logical
     Public Method compareFrom() as Date
     Public Method compareTo() as Date
+    Public Method compareFullTo() as Date
+    Public Method effectiveTo() as Date
+    Public Method isRunning() as Logical
+    Private Method isCalendar() as Logical
+    Private Method calendarMonths() as Numeric
 EndClass
 
 /*/{Protheus.doc} New
@@ -36,6 +42,7 @@ Method New() as Object Class TDashPeriod
     ::dTo      := CToD("")
     ::cCompare := "none"
     ::cError   := ""
+    ::dToday   := CToD("")
 Return Self
 
 /*/{Protheus.doc} fromQuery
@@ -53,6 +60,7 @@ Method fromQuery(cFrom as Character, cTo as Character, cCompare as Character, dT
     Local cMode := Lower(AllTrim(cCompare)) as Character
 
     ::cError := ""
+    ::dToday := dToday
 
     If Empty(cFrom)
         ::dFrom := FirstDate(dToday)
@@ -106,9 +114,57 @@ Indica se há período de comparação.
 Method hasCompare() as Logical Class TDashPeriod
 Return ::cCompare <> "none"
 
+/*/{Protheus.doc} isRunning
+Indica se o período ainda está em andamento: já começou e termina depois de hoje.
+@type method
+@author TDash
+@since 01/01/2027
+@return logical, .T. quando parte do período ainda não aconteceu
+/*/
+Method isRunning() as Logical Class TDashPeriod
+Return ::dFrom <= ::dToday .And. ::dTo > ::dToday
+
+/*/{Protheus.doc} effectiveTo
+Último dia do período que já aconteceu: hoje num período em andamento; nos demais, o fim do período.
+@type method
+@author TDash
+@since 01/01/2027
+@return date, data final efetiva
+/*/
+Method effectiveTo() as Date Class TDashPeriod
+    Local dResult := ::dTo as Date
+
+    If ::isRunning()
+        dResult := ::dToday
+    EndIf
+
+Return dResult
+
+/*/{Protheus.doc} isCalendar
+Indica se o período é de meses de calendário: começa no dia 1 e termina no último dia de um mês ou hoje
+(do início do mês até hoje). Um dia só nunca é, mesmo que seja o dia 1.
+@type method
+@author TDash
+@since 01/01/2027
+@return logical, .T. quando a comparação é pelos meses anteriores
+/*/
+Method isCalendar() as Logical Class TDashPeriod
+Return Day(::dFrom) == 1 .And. ::dFrom < ::dTo .And. (::dTo == LastDay(::dTo) .Or. ::dTo == ::dToday)
+
+/*/{Protheus.doc} calendarMonths
+Quantidade de meses de calendário tocados pelo período (janeiro = 1, ano inteiro = 12).
+@type method
+@author TDash
+@since 01/01/2027
+@return numeric, meses
+/*/
+Method calendarMonths() as Numeric Class TDashPeriod
+Return (Year(::dTo) - Year(::dFrom)) * 12 + Month(::dTo) - Month(::dFrom) + 1
+
 /*/{Protheus.doc} compareFrom
 Início do período de comparação.
-prev: período imediatamente anterior, com a mesma quantidade de dias.
+prev: em meses de calendário, a mesma quantidade de meses antes (janeiro -> dezembro); nos demais, o período
+imediatamente anterior com a mesma quantidade de dias.
 yoy: mesmo período do ano anterior.
 @type method
 @author TDash
@@ -119,7 +175,11 @@ Method compareFrom() as Date Class TDashPeriod
     Local dResult := CToD("") as Date
 
     If ::cCompare == "prev"
-        dResult := ::dFrom - ((::dTo - ::dFrom) + 1)
+        If ::isCalendar()
+            dResult := MonthSub(::dFrom, ::calendarMonths())
+        Else
+            dResult := DaySub(::dFrom, tdash.core.u_daysBetween(::dFrom, ::effectiveTo()) + 1)
+        EndIf
     ElseIf ::cCompare == "yoy"
         dResult := YearSub(::dFrom, 1)
     EndIf
@@ -127,17 +187,45 @@ Method compareFrom() as Date Class TDashPeriod
 Return dResult
 
 /*/{Protheus.doc} compareTo
-Fim do período de comparação.
+Fim do período de comparação. Num período em andamento, para no mesmo ponto: em 05/01, janeiro é comparado com
+01/12 a 05/12, e não com dezembro inteiro. Um mês anterior mais curto termina no seu último dia.
 @type method
 @author TDash
 @since 20/10/2026
 @return date, data final ou data vazia quando não há comparação
 /*/
 Method compareTo() as Date Class TDashPeriod
+    Local dResult  := CToD("") as Date
+    Local dPartial := CToD("") as Date
+
+    If ::cCompare == "prev"
+        dResult := ::compareFullTo()
+        // Meses ainda incompletos: mesma quantidade de dias desde o início, sem passar do fim do período anterior
+        If ::isCalendar() .And. ::effectiveTo() < LastDay(::dTo)
+            dPartial := DaySum(::compareFrom(), tdash.core.u_daysBetween(::dFrom, ::effectiveTo()))
+            If dPartial < dResult
+                dResult := dPartial
+            EndIf
+        EndIf
+    ElseIf ::cCompare == "yoy"
+        dResult := YearSub(::effectiveTo(), 1)
+    EndIf
+
+Return dResult
+
+/*/{Protheus.doc} compareFullTo
+Fim do período de comparação inteiro, sem parar no ponto de hoje. Para o que é definido para o período todo,
+como a meta de vendas.
+@type method
+@author TDash
+@since 01/01/2027
+@return date, data final ou data vazia quando não há comparação
+/*/
+Method compareFullTo() as Date Class TDashPeriod
     Local dResult := CToD("") as Date
 
     If ::cCompare == "prev"
-        dResult := ::dFrom - 1
+        dResult := DaySub(::dFrom, 1)
     ElseIf ::cCompare == "yoy"
         dResult := YearSub(::dTo, 1)
     EndIf

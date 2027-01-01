@@ -75,9 +75,16 @@ Todos vão na query string. Valor inválido responde `400` (`TDASH-400-PARAM`) c
 
 **Comparação:**
 
-- `prev`: o período imediatamente anterior, com a mesma quantidade de **dias**. Para outubro inteiro, é de 31/08 a
-  30/09.
+- `prev`: o período imediatamente anterior.
+  - **Meses de calendário** (do dia 1 ao fim de um mês, ou até hoje): a mesma quantidade de meses antes. Outubro
+    inteiro é comparado com setembro inteiro, e 2026 com 2025.
+  - **Outros intervalos:** a mesma quantidade de dias logo antes (11 a 20/10 com 01 a 10/10).
 - `yoy`: as mesmas datas do ano anterior.
+- **Período em andamento** (termina depois de hoje): a comparação para no mesmo ponto. Em 05/01, janeiro é comparado
+  com 01 a 05/12, e não com dezembro inteiro. Um mês anterior mais curto termina no último dia dele.
+  - `fat.target_attainment`: o realizado anterior para no mesmo dia, mas a meta anterior é a do período inteiro.
+  - `pcp.plan_attainment`: sem comparação enquanto o período está em andamento, porque o plano inclui entregas futuras.
+  - `gpe.absenteeism`: o valor e a quebra também vão só até hoje.
 
 As exceções são as que trabalham por **mês inteiro**, porque os saldos são mensais:
 
@@ -231,6 +238,7 @@ Cartões de indicadores. É uma chamada por grupo de cartões da tela.
 | `compare.deltaPct` | número ou `null` | sim | Variação %. `null` quando a base é zero: o cartão fica sem seta |
 | `generatedAt` | texto | sim | Data/hora da geração no servidor |
 | `ttl` | inteiro | sim | Validade em segundos. Na chamada inteira vale o **menor** `ttl` dos cartões |
+| `scope` | lista de textos | não | Origem dos dados, uma chave por tabela (`u_kpiScope`). Filiais com as mesmas chaves compartilham os registros, e a visão consolidada soma o valor uma vez só. Sem `scope`, o app mostra as filiais sem total |
 | `hidden` | lógico | não | `true` quando o valor não pode ser mostrado (LGPD). O cartão mostra "—" e "Protegido pela LGPD" |
 
 Monte cada item com `tdash.core.u_kpiItem(aDef, nValue, lCompare, cMode, nPrevious, cTimestamp)`. Ele preenche

@@ -1,0 +1,77 @@
+#include 'tlpp-core.th'
+#include 'totvs.ch'
+
+namespace tdash.core
+
+/*/{Protheus.doc} tdash.core.scope
+Origem dos dados de um cartão, para o app somar filiais sem repetir valores (visão consolidada).
+
+Uma tabela do Protheus pode ser exclusiva ou compartilhada entre filiais. Compartilhada, todas as filiais devolvem o
+mesmo valor, que só pode entrar uma vez na soma. Cada cartão que pode ser somado leva em "scope" uma chave por tabela
+que forma o valor: chaves iguais em duas filiais significam os mesmos registros.
+@type function
+@author TDash
+@since 01/01/2027
+/*/
+
+/*/{Protheus.doc} u_scopeTables
+Tabelas que formam o valor de um cartão. Só os cartões da visão consolidada estão na lista; os demais devolvem vazio.
+Ao mudar a consulta de um destes cartões para outra tabela, mude também aqui.
+@type user function
+@author TDash
+@since 01/01/2027
+@param cId, character, id do indicador
+@return array, aliases das tabelas
+/*/
+User Function scopeTables(cId as character) as array
+    local aTables := {} as array
+
+    do case
+        case cId == "fin.bank_balance"
+            aTables := { "SE8" }
+        case cId == "fin.receivable_open" .or. cId == "fin.receivable_overdue" .or. cId == "fin.receivable_due"
+            aTables := { "SE1" }
+        case cId == "fin.payable_open" .or. cId == "fin.payable_overdue" .or. cId == "fin.payable_due"
+            aTables := { "SE2" }
+        case cId == "fat.revenue" .or. cId == "est.cogs"
+            aTables := { "SD2" }
+        case cId == "fat.returns" .or. cId == "com.purchases"
+            aTables := { "SD1" }
+        case cId == "fat.revenue_net"
+            aTables := { "SD2", "SD1" }
+        case cId == "fat.backlog"
+            aTables := { "SC6" }
+        case cId == "com.po_open" .or. cId == "com.po_late" .or. cId == "com.po_awaiting_approval"
+            aTables := { "SC7" }
+        case cId == "est.stock_value"
+            aTables := { "SB2" }
+        case cId == "pcp.po_open" .or. cId == "pcp.po_late" .or. cId == "pcp.po_closed"
+            aTables := { "SC2" }
+        case cId == "fis.icms_balance" .or. cId == "fis.ipi_balance"
+            aTables := { "SF3" }
+        case cId == "fis.pis_cofins"
+            aTables := { "SFT" }
+        case cId == "gpe.headcount" .or. cId == "gpe.hires" .or. cId == "gpe.terminations"
+            aTables := { "SRA" }
+    endCase
+return aTables
+
+/*/{Protheus.doc} u_kpiScope
+Chaves de origem do cartão na filial atual: tabela física mais o conteúdo do campo filial (FWxFilial), em MD5 para não
+expor o nome da tabela. Não consulta registros.
+@type user function
+@author TDash
+@since 01/01/2027
+@param cId, character, id do indicador
+@return array, uma chave por tabela; vazio quando o cartão não entra na visão consolidada
+/*/
+User Function kpiScope(cId as character) as array
+    local aTables := tdash.core.u_scopeTables(cId) as array
+    local aKeys   := {} as array
+    local nX      := 0 as numeric
+
+    for nX := 1 to Len(aTables)
+        // 2 = resultado em hexadecimal
+        aAdd(aKeys, MD5(RetSqlName(aTables[nX]) + "|" + FWxFilial(aTables[nX]), 2))
+    next nX
+return aKeys
