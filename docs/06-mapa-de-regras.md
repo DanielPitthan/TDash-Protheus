@@ -46,6 +46,7 @@ Fontes: `src/fin/tdash.fin.api.tlpp`, `tdash.fin.repository.tlpp`, `tdash.fin.pa
 | Faixas de atraso 30/60/90/180 | `u_agingBuckets` e `u_agingBucket` (`tdash.fin.party.rules.tlpp`) e o define `AGING_LIMITS` em `tdash.fin.repository.tlpp` | Mude os limites **e os rótulos** nos dois lugares. O app pinta as faixas pela posição (5 cores) | Aging do painel e da posição |
 | Saldo bancário: contas do fluxo de caixa (`A6_FLUXCAI <> 'N'`), moeda 1, não bloqueadas | `TDashFinRepository:bankBalances` | Para incluir outra moeda, é preciso converter (`xMoeda`). Não basta tirar o filtro | Cartão, saldo por conta, ponto de partida do fluxo projetado |
 | Caixa realizado com os filtros do FINR620 | `cashWhere` e `motivesWithoutBank` | Siga o FINR620 do ambiente. Cada filtro está comentado no catálogo | Entradas e saídas, caixa por conta, **recebido/pago da posição** |
+| Fluxo provável: janela de 365 dias, atraso máximo de 180, peso de 5 títulos da curva geral e mínimo de 30 títulos. Risco de atraso: janela de 30 dias | Constantes no topo de `tdash.fin.forecast.tlpp` | Mude a constante. Com `MAX_DELAY` diferente, ajuste o teste `test_tdash_fin_forecast` | Curva "provável" da aba Caixa; cartão e lista "A receber em risco" |
 | Prazo médio (PMR/PMP) ponderado pelo valor | `averageTerm` | Para média simples, troque a soma ponderada por `AVG` | Cartões de prazo médio |
 | Posição: em aberto/vencido dos títulos; histórico do cadastro (`A1_*`/`A2_*`) | `TDashFinPartyRepository:balance` e `stores` | Para calcular o histórico dos títulos em vez do cadastro, crie consultas novas na SE1/SE2 | Tela de posição |
 | Posição: limite de crédito e `MV_CREDCLI` ("C" = limite da 1ª loja contra todas as lojas) | `TDashFinParty:kpiValue`, `static creditScope`, `u_consolidateStores` | Para descontar pedidos em carteira do disponível, some `A1_SALPEDL` (ou a carteira da SC6) em `kpiValue` | Cartão "Crédito disponível" |
@@ -61,6 +62,7 @@ Fontes: `src/fat/tdash.fat.api.tlpp`, `tdash.fat.repository.tlpp`, `tdash.fat.re
 | Faturamento = notas normais (`D2_TIPO = 'N'`) com TES que gera duplicata (`F4_DUPLIC = 'S'`), pela emissão | `TDashFatRepository:salesFrom` | Para incluir complemento de preço: `D2_TIPO IN ('N','C')`. Para contar TES sem duplicata (bonificação), tire o filtro do `F4` ou troque por outro campo da TES | Faturamento, ticket médio, nº de notas, série e **todos** os rankings |
 | Devoluções = notas de entrada tipo `D`, valor bruto | `returns` e `returnsByDay` | Para valor líquido, troque o campo somado | Cartão de devoluções, faturamento líquido, série |
 | Meta de vendas (SCT) | `target` | Para outra granularidade de meta (vendedor, região), filtre a SCT pelo campo correspondente | Atingimento da meta |
+| Previsão do mês: 24 meses de histórico, nível pelos 3 últimos, mínimo de 6 meses conferidos e faixa do percentil 10 ao 90 | Constantes no topo de `tdash.fat.forecast.tlpp`; conta em `u_closeForecast` | Mude a constante e confira o teste `test_tdash_fat_forecast` | Quadro "Previsão de fechamento do mês" e chance da meta |
 | Carteira = itens não eliminados por resíduo (`C6_BLQ <> 'R'`), com saldo (`C6_QTDVEN - C6_QTDEMP - C6_QTDENT > 0`) | `backlogWhere` | Para considerar só pedidos liberados, junte a SC9 ou filtre o status do pedido | Cartão e lista da carteira |
 | Resultado: venda = `D2_TOTAL` das vendas (mesma base do faturamento) − `D1_TOTAL` das devoluções; custo = `D2_CUSTO1` − `D1_CUSTO`; lucro bruto = venda − custo | `TDashFatRepository:resultRows` e `tdash.fat.u_resultSum` | Para usar o valor bruto (com IPI e ST), troque `D2_TOTAL`/`D1_TOTAL` na consulta | Cartões, gráfico e lista da aba Resultado |
 | Resultado: impostos = ICMS (`VALICM`) + IPI + ICMS-ST (`ICMSRET`) + ISS + PIS (`VALIMP6`) e COFINS (`VALIMP5`), ou CBS e IBS no lugar de PIS/COFINS com `taxRegime=reform`; retenções (`VALPIS`, `VALCOF`, `VALCSL`, `VALIRRF`) não entram; lucro líquido = bruto − impostos | `tdash.fat.u_resultSum` | Para tirar um imposto do total, mude a soma de `taxes` e o teste `test_tdash_fat_result` | Lucro líquido, impostos, gráfico |
@@ -93,6 +95,7 @@ Fontes: `src/est/tdash.est.api.tlpp`, `tdash.est.repository.tlpp`, `tdash.est.ab
 | Saídas que movimentam estoque (`F4_ESTOQUE = 'S'`, `D2_TIPO = 'N'`) | `outputsFrom` | Para incluir requisições internas (SD3), crie outra consulta e some | CMV, giro, cobertura |
 | Abaixo do ponto de pedido (`B1_EMIN`) | `belowReorderFrom` | Para usar o estoque disponível (`B2_QATU - B2_RESERVA`), troque o campo somado | Cartão e lista de reposição |
 | Sem movimento há `MV_TDSEMMV` dias (padrão 180) | `idleFrom` e `paramDays` | Crie o parâmetro no SX6 para mudar o padrão | Cartão e lista |
+| Ruptura em `MV_TDRUPT` dias (padrão 30): peso das quinzenas e margem da data antecipada | Constantes de `tdash.est.stockout.tlpp`; janela em `DEMAND_BUCKETS` do repositório | Mude a constante e confira o teste `test_tdash_est_stockout` | Cartão e lista "Produtos que vão faltar" |
 | Lotes a vencer em `MV_TDVALID` dias (padrão 30) | `lotsFrom` e `paramDays` | Crie o parâmetro no SX6 | Cartão e lista de validade |
 | Giro e cobertura (fórmulas) | `TDashEstApi:kpiValue` | Mude a fórmula aqui; o valor precisa continuar na unidade do catálogo | Cartões |
 | Curva ABC 80/15/5% | `u_abcClassify` (`tdash.est.abc.tlpp`) | Mude os limites e o teste `test_tdash_est_abc` | Barras da curva ABC |
@@ -173,6 +176,7 @@ Fontes: `src/gpe/tdash.gpe.api.tlpp`, `tdash.gpe.repository.tlpp`, `tdash.gpe.ru
 | Parâmetro | Padrão | Onde é lido | Efeito |
 |---|---|---|---|
 | `MV_TDSEMMV` | 180 | Estoque | Dias sem movimento |
+| `MV_TDRUPT` | 30 | Estoque | Horizonte da previsão de ruptura (dias) |
 | `MV_TDVALID` | 30 | Estoque | Janela de lotes a vencer |
 | `MV_TDMINGR` | 5 | RH | Tamanho mínimo de grupo (LGPD) |
 | `MV_TDCATEX` | `A,P` | RH | Categorias fora do quadro |

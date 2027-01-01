@@ -1,0 +1,53 @@
+#include "tlpp-core.th"
+#include "tlpp-probat.th"
+
+namespace tests.est
+
+/*/{Protheus.doc} test_tdash_est_stockout
+Testes PROBAT da previsão de ruptura (sem banco).
+@type class
+@author TDash
+@since 01/01/2027
+/*/
+@TestFixture()
+Class test_tdash_est_stockout
+    Public Method New() as Object
+
+    @Test('stockCover: consumo constante acaba em data certa')
+    Public Method stockCover_SteadyUse_HasNoSpread() as Logical
+
+    @Test('stockCover: consumo irregular antecipa a data')
+    Public Method stockCover_IrregularUse_IsEarlier() as Logical
+
+    @Test('stockCover: sem consumo e sem saldo')
+    Public Method stockCover_NoUseOrNoStock() as Logical
+EndClass
+
+Method New() as Object Class test_tdash_est_stockout
+Return Self
+
+Method stockCover_SteadyUse_HasNoSpread() as Logical Class test_tdash_est_stockout
+    Local aCover := tdash.est.u_stockCover({ 14, 14, 14, 14 }, 60) as Array
+
+    tlpp.probat.assertEquals(Round(aCover[1], 4), 1)
+    tlpp.probat.assertEquals(aCover[2], 60)
+    tlpp.probat.assertEquals(aCover[3], 60)
+Return .T.
+
+Method stockCover_IrregularUse_IsEarlier() as Logical Class test_tdash_est_stockout
+    Local aCover := tdash.est.u_stockCover({ 28, 0, 28 }, 100) as Array
+
+    tlpp.probat.assertEquals(aCover[2], 74)
+    tlpp.probat.assertEquals(aCover[3], 50)
+Return .T.
+
+Method stockCover_NoUseOrNoStock() as Logical Class test_tdash_est_stockout
+    Local aCover := tdash.est.u_stockCover({ 0, 0, 0 }, 100) as Array
+
+    tlpp.probat.assertEquals(aCover[1], 0)
+
+    aCover := tdash.est.u_stockCover({ 14, 14, 14 }, 0)
+    tlpp.probat.assertEquals(Round(aCover[1], 4), 1)
+    tlpp.probat.assertEquals(aCover[2], 0)
+    tlpp.probat.assertEquals(aCover[3], 0)
+Return .T.

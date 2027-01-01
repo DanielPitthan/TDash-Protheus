@@ -293,6 +293,7 @@ ponto não aparece no gráfico.
 | Indicador | Séries (`s`) |
 |---|---|
 | `fin.cashflow_projection` | `receivable`, `payable`, `balance` |
+| `fin.cashflow_probable` | `contracted`, `probable` (saldos; com pouco histórico, `points` vazio e `warnings`) |
 | `fin.cash_realized` | `in`, `out` |
 | `fat.revenue` | `revenue`, `returns` |
 | `com.purchases` | `purchases` |
@@ -334,6 +335,7 @@ Composições e rankings, exibidos em barras horizontais. A Contabilidade usa a 
 | `items[].level` | inteiro | não | Só demonstrações: nível na hierarquia (0 = topo) |
 | `items[].kind` | texto | não | Só demonstrações: `detail`, `subtotal` ou `total` |
 | `items[].previous` | número ou `null` | não | Só demonstrações com comparação: valor do período anterior |
+| `targetChance` | número 0 a 100 | não | Só `fat.month_forecast`, com meta cadastrada. Itens (`key`): `realized`, `expected`, `low`, `high`, `target`; com pouco histórico, só `realized` e um aviso em `warnings` |
 | `warnings` | lista de texto | não | Avisos mostrados acima das barras (Contabilidade e RH), por exemplo "Menos de 5 pessoas: dados protegidos pela LGPD." |
 | `dateFrom`, `dateTo` | texto `AAAA-MM-DD` | não | Período efetivo usado, quando é diferente do pedido. O app mostra os meses ("outubro/2026") |
 | `compareFrom`, `compareTo` | texto `AAAA-MM-DD` | não | Período efetivo da comparação (demonstrações) |

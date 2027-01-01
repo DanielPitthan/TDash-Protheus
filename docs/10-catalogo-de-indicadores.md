@@ -42,6 +42,8 @@ devedores e listas exigem vencimento real preenchido (`VENCREA <> ' '`).
 | `fin.aging_receivable` | breakdown | Faixas de atraso 0-30 / 31-60 / 61-90 / 91-180 / >180 sobre `E1_VENCREA` | E1_VENCREA, E1_SALDO | tat | - |
 | `fin.aging_payable` | breakdown | Mesmas faixas sobre `E2_VENCREA` | E2_VENCREA, E2_SALDO | tat | - |
 | `fin.cashflow_projection` | series | Por dia/semana: Σ `E1_SALDO` (entrada) e Σ `E2_SALDO` (saída) por vencimento futuro + saldo acumulado a partir de `fin.bank_balance` | E1_VENCREA, E2_VENCREA | tat | + |
+| `fin.cashflow_probable` | series | Saldo acumulado nas curvas `contracted` (tudo pago no vencimento) e `probable` (ver "Fluxo de caixa provável") | E1/E2_VENCREA, E1/E2_BAIXA, E1/E2_SALDO, E1_CLIENTE, E2_FORNECE | tat | + |
+| `fin.collection_risk` | kpi + list | Σ saldo × chance de atraso dos títulos a receber (ver "Risco de atraso"); a lista vai do maior valor em risco para o menor | E1_SALDO, E1_VENCREA, E1_BAIXA, E1_CLIENTE | tat | - |
 | `fin.default_rate` | kpi | Σ saldo vencido há mais de N dias (padrão `MV_TDINADD` = 30) ÷ Σ saldo em aberto | E1_VENCREA, E1_SALDO | tat | - |
 | `fin.dso` (PMR) | kpi | Média ponderada (`E1_BAIXA − E1_EMISSAO`) × `E1_VALOR` dos títulos baixados no período | E1_EMISSAO, E1_BAIXA, E1_VALOR | est | - |
 | `fin.dpo` (PMP) | kpi | Mesma fórmula em SE2 | E2_EMISSAO, E2_BAIXA, E2_VALOR | est | + |
@@ -79,6 +81,37 @@ As regras 1 a 6 e 9 ficam no `WHERE`. As regras 7, 8 e 10 também vão para o SQ
 `NOT IN`, para a soma ser feita no banco. Não fica nada para filtrar linha a linha no AppServer.
 Valor na moeda 1 (`E5_VALOR`). Ficam fora da v1: a conversão de moeda (`xMoeda`) e a regra de cheque
 em banco "caixa loja" (`IsCaixaLoja`), que dependem de configuração do SIGALOJA.
+
+### Fluxo de caixa provável
+
+Estima quando cada título em aberto será pago, pelo histórico de quem paga. Não usa modelo treinado fora do Protheus:
+a conta é refeita a cada consulta.
+
+1. **Histórico:** títulos com vencimento real (`VENCREA`) nos últimos 365 dias, pagos ou não, com as mesmas exclusões de
+   tipo dos saldos. Atraso = `BAIXA − VENCREA`; pagamento antecipado conta como zero.
+2. **Curva de pagamento (Kaplan-Meier):** para cada dia de atraso, a chance de o título ser pago naquele dia, dado que
+   ainda não foi. Os vencidos em aberto entram como "não pagos até hoje". Sem eles, a conta veria só quem pagou.
+3. **Uma curva por cliente ou fornecedor** (todas as lojas juntas), puxada para a curva geral como se ela valesse 5
+   títulos. Quem não tem histórico usa a geral.
+4. **Provável:** o saldo de cada título é distribuído pelos dias conforme a curva. O vencido há até 180 dias entra com a
+   chance que ainda tem; o mais antigo fica fora.
+5. **A pagar** usa o mesmo método, com o costume da própria empresa. Com menos de 30 títulos, considera o vencimento.
+6. Com menos de 30 títulos a receber no histórico, a API não estima e devolve um aviso.
+
+Limites: não prevê vendas novas, a baixa por motivo sem banco (compensação, dação) conta como pagamento, e uma
+mudança recente de comportamento demora a aparecer.
+
+### Risco de atraso
+
+Usa a mesma curva de pagamento do fluxo provável, título a título.
+
+- **Chance de atraso:** chance de o título seguir sem pagamento por 30 dias, a contar do vencimento ou, se já venceu,
+  de hoje.
+- **Valor em risco** = saldo × chance. Ordena a cobrança: um título grande com chance média pode vir antes de um pequeno
+  quase perdido.
+- Entram os que vencem nos próximos 30 dias e os vencidos há até 180. Os mais antigos seguem em `fin.overdue_receivables`.
+- Com menos de 30 títulos no histórico, o cartão vem zerado e a lista, vazia.
+- Serve para priorizar a cobrança. Não é análise de crédito e não usa dados de fora do Protheus.
 
 ### Posição do cliente e do fornecedor (como FINC010 e FINC030)
 
@@ -172,12 +205,26 @@ valor bruto (`D2_VALBRUT`). Devoluções = notas de entrada tipo D pelo valor br
 | `fat.top_customers` | breakdown | Faturamento por cliente, top N + "Outros" | D2_CLIENTE, D2_LOJA, A1_NOME | tat | = |
 | `fat.top_products` | breakdown | Faturamento por produto, top N + "Outros" | D2_COD, B1_DESC | tat | = |
 | `fat.by_seller` | breakdown | Faturamento por `F2_VEND1` (vendedor 1 da nota) | F2_VEND1, A3_NOME | tat | = |
+| `fat.month_forecast` | breakdown | Previsão do mês corrente: realizado, previsto, faixa, meta e chance de bater a meta (ver abaixo) | D2_VALBRUT, D2_EMISSAO, CT_VALOR | tat | + |
 | `fat.by_state` | breakdown | Faturamento por UF (`F2_EST`) | F2_EST | est | = |
 | `fat.gross_profit` | kpi | Lucro bruto: (Σ `D2_TOTAL` − Σ `D1_TOTAL` das devoluções) − (Σ `D2_CUSTO1` − Σ `D1_CUSTO`). Vendas com a mesma base do faturamento, por `D2_EMISSAO`; devoluções tipo D por `D1_DTDIGIT` (aceita comparação) | D2_TOTAL, D2_CUSTO1, D1_TOTAL, D1_CUSTO | tat | + |
 | `fat.taxes` | kpi | Impostos das vendas menos os das devoluções: ICMS + IPI + ICMS-ST + ISS + PIS e COFINS (`VALIMP6`, `VALIMP5`); com `taxRegime=reform`, CBS e IBS no lugar de PIS e COFINS (em 2026 eles são compensados no PIS/COFINS, por isso só um par entra). Retenções não entram | D2/D1_VALICM, VALIPI, ICMSRET, VALISS, VALIMP5, VALIMP6, F2D_VALOR, F2B_TRIB | tat | - |
 | `fat.net_profit` | kpi | `fat.gross_profit` − `fat.taxes` | — | tat | + |
 | `fat.result` | series | Os três acima por mês (séries `gross`, `net`, `taxes`); aviso nos meses com mais de 2% da venda sem custo (`D2_CUSTO1` zerado em TES que movimenta estoque; TES com `F4_ESTOQUE = 'N'` fica fora do aviso, mas dentro da venda e do lucro) | — | tat | = |
 | `fat.taxes_by_type` | breakdown | Cada imposto do período (ICMS, IPI, ICMS-ST, ISS, PIS, COFINS, CBS, IBS); o par fora do total vem marcado "(fora do total)". CBS e IBS: Σ `F2D_VALOR` ligada por `D2_IDTRIB`/`D1_IDTRIB`, tributo pelo `F2B_TRIB` (CBS…, IBS…) | F2D_IDREL, F2D_IDCAD, F2D_VALOR, F2D_DTEXCL, F2B_ID, F2B_TRIB | tat | = |
+
+**Previsão de fechamento do mês** (sempre do mês corrente, qualquer que seja o período pedido):
+
+- **Histórico:** faturamento bruto diário dos 24 meses fechados anteriores.
+- **Ponto do mês:** conta os dias úteis que faltam, incluindo hoje (`DataValida`), e olha cada mês passado com os mesmos
+  dias úteis até o fim. Assim a concentração de vendas no fim do mês entra na conta.
+- **Previsto** = realizado até ontem + (1 − s) × ((1 − s) × nível + realizado). `s` é a parte do mês que costuma estar
+  vendida nesse ponto (mediana); nível é a média dos 3 últimos meses. É o método de Benktander: no começo do mês pesa o
+  nível; no fim, o ritmo do mês.
+- **Faixa e chance:** refaz a conta em cada mês passado e guarda o erro. A faixa vai do percentil 10 ao 90 desses erros;
+  a chance é a proporção deles que levaria à meta (SCT).
+- Com menos de 6 meses conferidos (9 fechados), não prevê e devolve aviso.
+- Limites: não usa a carteira de pedidos nem sazonalidade (dezembro, safra); mudança brusca demora a aparecer.
 
 **Regra de carteira (confirmada em 2026-10-20):** um item de pedido está encerrado, e fica fora da
 carteira, quando acontece qualquer um destes casos:
@@ -266,6 +313,7 @@ não dependem do período do cabeçalho.
 |---|---|---|---|---|---|
 | `est.stock_value` | kpi + breakdown | Σ `B2_VATU1`. A composição aceita `dimension=local` (armazém, padrão), `type` (`B1_TIPO`) ou `group` (`B1_GRUPO`/`BM_DESC`); top N e o resto em "Outros" | B2_VATU1, B2_LOCAL, B1_TIPO, B1_GRUPO, BM_DESC | tat | = |
 | `est.below_reorder` | kpi + list | Produtos com Σ `B2_QATU` (todos os armazéns) < `B1_EMIN` (`B1_EMIN > 0`, produto não bloqueado). Ponto de pedido sempre do SB1 (o cliente não usa SBZ). O cartão conta produtos; a lista vai da maior falta para a menor | B1_EMIN, B1_MSBLQL, B2_QATU | op | - |
+| `est.stockout` | kpi + list | Produtos cujo saldo acaba em até N dias (`MV_TDRUPT`, padrão 30), com a data prevista (ver "Previsão de ruptura") | B2_QATU, D2_QUANT, D3_QUANT, C7_DATPRF, C2_DATPRF | tat | - |
 | `est.coverage_days` | kpi | Σ `B2_QATU` ÷ consumo médio diário dos últimos 90 dias. Consumo = vendas `D2_QUANT` (`D2_TIPO = 'N'`, TES com `F4_ESTOQUE = 'S'`) + requisições SD3 (`D3_CF` iniciando com `RE`, não estornadas). As quantidades de todos os produtos são somadas, sem converter unidades. Sem consumo, o título avisa | B2_QATU, D2_QUANT, D3_QUANT, D3_CF, D3_ESTORNO, F4_ESTOQUE | est | = |
 | `est.turnover` | kpi | CMV dos últimos 12 meses ÷ estoque médio, que é a média, entre as datas de fechamento do SB9 nos últimos 12 meses, da soma de `B9_VINI1`. Unidade TIMES (vezes). Sem fechamento no SB9 o índice fica zerado e o título avisa | D2_CUSTO1, B9_DATA, B9_VINI1 | est | + |
 | `est.no_movement` | kpi + list | Itens (produto x armazém) com `B2_QATU > 0` e `B2_DMOV` anterior a hoje menos N dias (`MV_TDSEMMV`, padrão 180); data em branco conta como sem movimentação. O cartão conta itens; a lista vai do maior valor parado para o menor | B2_DMOV, B2_QATU, B2_VATU1 | est | - |
@@ -273,6 +321,18 @@ não dependem do período do cabeçalho.
 | `est.lots_expiring` | kpi + list | Lotes com `B8_SALDO > 0` e validade preenchida até hoje mais N dias (`MV_TDVALID`, padrão 30), incluindo os já vencidos. O cartão conta lotes; a lista vai da validade mais antiga para a mais recente | B8_PRODUTO, B8_LOCAL, B8_LOTECTL, B8_SALDO, B8_DTVALID | op | - |
 | `est.cogs` | kpi + series | CMV: Σ `D2_CUSTO1` das saídas de venda (`D2_TIPO = 'N'`) com TES que movimenta estoque (`F4_ESTOQUE = 'S'`) no período (aceita comparação) | D2_CUSTO1, D2_TIPO, F4_ESTOQUE, D2_EMISSAO | tat | = |
 | `est.avg_cost_evolution` | series | Custo médio por fechamento (`B9_VINI1 ÷ B9_QINI`) dos 5 itens de maior valor em estoque hoje. Série mensal, uma por produto | B9_DATA, B9_QINI, B9_VINI1, B2_VATU1 | est | - |
+
+### Previsão de ruptura
+
+- **Consumo:** vendas que movimentam estoque mais requisições (`RE*`), por produto, nas últimas 13 quinzenas até ontem.
+  Fica fora a requisição de transferência entre armazéns (`RE4`), que não tira o produto da filial. A cobertura
+  (`est.coverage_days`) ainda a inclui.
+- **Ritmo:** média por dia em que cada quinzena vale 85% da seguinte. Produto novo conta a partir do primeiro consumo.
+- **Acaba em** = hoje + saldo ÷ consumo por dia. Saldo de todos os armazéns; zerado ou negativo conta como já acabado.
+- **Pode acabar já em:** considera a variação do consumo. A chance de faltar antes dessa data é de cerca de 10%.
+- **Próxima entrega:** menor data entre pedidos de compra em aberto e OPs firmes. É só informada: não adia a previsão.
+- Bloqueados e produtos sem consumo em 26 semanas ficam fora. Limite: não enxerga pedido de venda em carteira,
+  promoção nem época do ano.
 
 Abas no app: **Valor | Reposição | Validade**.
 

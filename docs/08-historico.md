@@ -9,6 +9,10 @@ está no [catálogo de indicadores](10-catalogo-de-indicadores.md).
 |---|---|---|
 | Núcleo, FAT, PCP, GPE | **Comparação do período em andamento**: o mês corrente era comparado com os dias anteriores já completos, o que mostrava queda falsa no começo do mês. Agora compara até o mesmo dia, e mês encerrado compara com o mês anterior inteiro. Regras próprias para meta de vendas, atingimento do plano e absenteísmo | `core/tdash.core.period`, `fat/tdash.fat.api`, `pcp/tdash.pcp.api`, `gpe/tdash.gpe.api`; teste `tests/core/test_tdash_core` |
 | Núcleo | **Origem dos dados do cartão** (`scope`): diz quais filiais compartilham os mesmos registros, para a visão consolidada do app somar sem repetir | `core/tdash.core.scope` (novo), `core/tdash.core.indicators`; teste `tests/core/test_tdash_core_scope` |
+| FIN | **Fluxo de caixa provável** (`fin.cashflow_probable`): saldo previsto pelo atraso de cada cliente e fornecedor, ao lado do contratado | `fin/tdash.fin.forecast` (novo), `fin/tdash.fin.repository`, `fin/tdash.fin.api`; teste `tests/fin/test_tdash_fin_forecast` |
+| FIN | **Risco de atraso** (`fin.collection_risk`): chance de cada título seguir sem pagamento por 30 dias e ordem de cobrança | os mesmos do fluxo provável |
+| FAT | **Previsão do mês** (`fat.month_forecast`): fechamento previsto, faixa e chance de bater a meta | `fat/tdash.fat.forecast` (novo), `fat/tdash.fat.api`; teste `tests/fat/test_tdash_fat_forecast` |
+| EST | **Previsão de ruptura** (`est.stockout`, parâmetro `MV_TDRUPT`): quando o saldo de cada produto acaba e a próxima entrega | `est/tdash.est.stockout` (novo), `est/tdash.est.repository`, `est/tdash.est.api`; teste `tests/est/test_tdash_est_stockout` |
 
 ## 2026-12-20
 

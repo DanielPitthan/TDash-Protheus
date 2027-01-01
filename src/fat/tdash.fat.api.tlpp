@@ -296,6 +296,8 @@ GET /tdash/v1/fat/breakdown/:id?top=10&dateFrom&dateTo
 Rankings de faturamento por cliente, produto, vendedor e UF.
 GET /tdash/v1/fat/breakdown/fat.taxes_by_type?dateFrom&dateTo&taxRegime=current|reform
 Impostos das vendas por tipo (ICMS, IPI, ICMS-ST, ISS, PIS, COFINS, CBS, IBS); o par fora do total vem marcado.
+GET /tdash/v1/fat/breakdown/fat.month_forecast
+Previsão do mês corrente (ignora o período): realizado, previsto, faixa e meta, com a chance de bater a meta.
 @type method
 @author TDash
 @since 20/10/2026
@@ -348,6 +350,8 @@ method getBreakdown() class TDashFatApi
     TRY
         if cId == "fat.taxes_by_type"
             aItems := tdash.fat.u_taxItems(tdash.fat.u_resultSum(::resultRows(oPeriod:dFrom, oPeriod:dTo), ::lReform), ::lReform)
+        elseIf cId == "fat.month_forecast"
+            aItems := forecastItems(oRepo, jBody)
         else
             // Busca todas as linhas para somar o restante em "Outros"
             aItems := tdash.core.u_rowsToItems(oRepo:revenueBy(cDimension, oPeriod:dFrom, oPeriod:dTo, 0))
@@ -463,6 +467,33 @@ method kpiValue(cId as character, dFrom as date, dTo as date) as numeric class T
     endCase
 return nValue
 
+/*/{Protheus.doc} forecastItems
+Itens da previsão do mês corrente. Com pouco histórico, só o realizado e um aviso.
+@type static function
+@author TDash
+@since 01/01/2027
+@param oRepo, object, TDashFatRepository
+@param jBody, json, resposta: recebe targetChance ou warnings
+@return array de json, realized, expected, low, high e target
+/*/
+static function forecastItems(oRepo as object, jBody as json) as array
+    local jForecast := TDashFatForecast():new(oRepo):month(Date()) as json
+    local aItems    := {} as array
+
+    aAdd(aItems, tdash.core.u_jsonItem("realized", "Realizado", jForecast["realized"]))
+    if jForecast["valid"]
+        aAdd(aItems, tdash.core.u_jsonItem("expected", "Previsto", jForecast["expected"]))
+        aAdd(aItems, tdash.core.u_jsonItem("low", "Faixa: mínimo", jForecast["low"]))
+        aAdd(aItems, tdash.core.u_jsonItem("high", "Faixa: máximo", jForecast["high"]))
+        if jForecast["target"] > 0
+            aAdd(aItems, tdash.core.u_jsonItem("target", "Meta", jForecast["target"]))
+            jBody["targetChance"] := jForecast["chance"]
+        endIf
+    else
+        jBody["warnings"] := { "Ainda há poucos meses de venda para prever o fechamento." }
+    endIf
+return aItems
+
 /*/{Protheus.doc} fatCatalog
 Catálogo do Faturamento: { id, tipos, título, unidade, sentido, ttl }.
 @type static function
@@ -482,6 +513,7 @@ return {;
     { "fat.top_customers",      { "breakdown" },     "Maiores clientes",        "BRL",   "neutral",      TTL_TAT },;
     { "fat.top_products",       { "breakdown" },     "Produtos mais vendidos",  "BRL",   "neutral",      TTL_TAT },;
     { "fat.by_seller",          { "breakdown" },     "Faturamento por vendedor", "BRL",  "neutral",      TTL_TAT },;
+    { "fat.month_forecast",     { "breakdown" },     "Previsão do mês",         "BRL",   "up_is_good",   TTL_TAT },;
     { "fat.by_state",           { "breakdown" },     "Faturamento por UF",      "BRL",   "neutral",      TTL_EST },;
     { "fat.gross_profit",       { "kpi" },           "Lucro bruto",             "BRL",   "up_is_good",   TTL_TAT },;
     { "fat.net_profit",         { "kpi" },           "Lucro líquido",           "BRL",   "up_is_good",   TTL_TAT },;
