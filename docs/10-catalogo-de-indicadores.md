@@ -54,7 +54,7 @@ devedores e listas exigem vencimento real preenchido (`VENCREA <> ' '`).
 | `fin.overdue_receivables` | list | Títulos vencidos, ordenados por atraso | E1_PREFIXO, E1_NUM, E1_PARCELA, E1_TIPO, E1_NOMCLI, E1_VENCREA, E1_SALDO | op | — |
 | `fin.overdue_payables` | list | Idem a pagar | E2_PREFIXO, E2_NUM, E2_PARCELA, E2_TIPO, E2_NOMFOR, E2_VENCREA, E2_SALDO | op | — |
 
-Abas no app: **Receber | Pagar | Caixa**.
+Abas no app: **Receber | Pagar | Caixa | Crédito**.
 
 ### Regra do caixa realizado (igual ao FINR620)
 
@@ -112,6 +112,43 @@ Usa a mesma curva de pagamento do fluxo provável, título a título.
 - Entram os que vencem nos próximos 30 dias e os vencidos há até 180. Os mais antigos seguem em `fin.overdue_receivables`.
 - Com menos de 30 títulos no histórico, o cartão vem zerado e a lista, vazia.
 - Serve para priorizar a cobrança. Não é análise de crédito e não usa dados de fora do Protheus.
+
+### Crédito e cobertura
+
+Pedido do usuário em 2027-01-02. É só consulta: o TDash não bloqueia nem libera pedidos. Posição de hoje, na filial do
+`tenantid`, em moeda 1.
+
+| id | Tipo | Cálculo | Campos | TTL | Sentido |
+|---|---|---|---|---|---|
+| `fin.credit_exposure` | kpi + list | Títulos em aberto + pedidos em carteira | E1_SALDO, C6_QTDVEN, C6_QTDENT, C6_PRCVEN | tat | = |
+| `fin.credit_alerts` | kpi + list | Clientes com uso acima de 80% do limite, acima do limite ou com limite vencido | A1_LC, A1_VENCLC | tat | - |
+| `fin.credit_top5`, `fin.credit_top10` | kpi | Exposição dos 5 e dos 10 maiores códigos de cliente ÷ exposição total | os da exposição | tat | - |
+| `fin.credit_top5_root`, `fin.credit_top10_root` | kpi | O mesmo, juntando os clientes de mesma raiz de CNPJ | A1_CGC | tat | - |
+| `fin.credit_concentration` | breakdown | Maiores exposições, por cliente (`customer`) ou raiz do CNPJ (`root`) | A1_CGC | tat | = |
+| `fin.credit_orders_blocked` | kpi + breakdown + list | Liberações bloqueadas por crédito, a preço do pedido; composição por motivo | C9_BLCRED, C9_QTDLIB, C9_PRCVEN | tat | - |
+| `fin.cover_covered`, `fin.cover_uncovered` | kpi; o descoberto tem list | Saldo dos títulos dentro e fora da cobertura em vigor | E1_SALDO, campos de `MV_TDCOB*` | tat | + / - |
+| `fin.cover_rate` | kpi | Coberto ÷ títulos em aberto | idem | tat | + |
+| `fin.cover_loss` | kpi | Σ descoberto × chance de o título passar de 180 dias sem pagamento | idem e o histórico do risco de atraso | tat | - |
+| `fin.cover_aging` | breakdown | Parte descoberta (`uncovered`) ou coberta (`covered`) a vencer e por faixa de atraso | E1_VENCREA | tat | = |
+| `fin.cover_notice` | kpi + list | Saldo dos títulos vencidos cujo prazo de aviso à seguradora termina em até 15 dias | E1_VENCREA, `MV_TDCOBAV` | tat | - |
+| `fin.cover_expiring` | kpi + list | Clientes com exposição e cobertura vencida ou que vence em até 60 dias | campo de `MV_TDCOBDT` | tat | - |
+
+- **Títulos em aberto:** as mesmas exclusões de tipo dos saldos do Financeiro.
+- **Pedidos em carteira:** saldo a entregar, sem resíduo eliminado, só de TES que gera duplicata (`F4_DUPLIC = 'S'`) e sem
+  devolução e beneficiamento (`C5_TIPO` D e B). É diferente de `fat.backlog`: aqui entra também o que já foi liberado e
+  ainda não foi faturado, porque vai virar dívida.
+- **Limite:** com `MV_CREDCLI = "C"`, um limite por cliente contra todas as lojas; com `"L"`, um por loja. Cliente sem
+  limite cadastrado aparece na exposição, mas não nos alertas.
+- **Motivo do bloqueio** (`C9_BLCRED`): 01 limite excedido, 02 falta de estoque com `MV_BLQCRED`, 04 limite vencido,
+  05 liberação estornada, 06 risco do cliente, 09 rejeitado. Os já faturados ficam fora. Confira os códigos no ambiente do
+  cliente.
+- **Cobertura:** o valor coberto paga primeiro os títulos mais antigos, na proporção do percentual coberto. Vencida, vale
+  zero. Para o aviso à seguradora, vale a cobertura que estava em vigor na emissão do título.
+- **Perda provável:** usa a curva de pagamento do "Fluxo de caixa provável". Título com mais de 180 dias de atraso conta
+  inteiro. Com menos de 30 títulos no histórico, o cartão não aparece.
+
+Limites: limite compartilhado entre filiais é comparado com a exposição de uma só; título em moeda estrangeira não é
+convertido; o TDash não sabe o que já foi avisado à seguradora, e o título que passou do prazo sai da lista.
 
 ### Posição do cliente e do fornecedor (como FINC010 e FINC030)
 
@@ -587,6 +624,10 @@ Conta comum de `com.price_anomalies`, `pcp.loss_anomalies`, `gpe.overtime_anomal
 | `MV_TDCATEX` | `A,P` | Categorias (`RA_CATFUNC`) fora do quadro do RH: autônomo e pró-labore |
 | `MV_TDROTEX` | `ADI,131,AUT` | Roteiros (`RD_ROTEIR`) fora da folha: adiantamento, 1ª parcela do 13º e autônomos |
 | `MV_TDRTCURL` | API pública de testes da Receita | Endereço da calculadora da reforma tributária usada na conferência `fis.rtc_check` (ex.: a calculadora instalada na rede do cliente) |
+| `MV_TDCOBVL` | vazio | Campo da SA1 com o valor coberto do cliente; vazio desliga a cobertura |
+| `MV_TDCOBDT` | vazio | Campo da SA1 com o vencimento da cobertura; vazio = não vence |
+| `MV_TDCOBPC` | vazio | Campo da SA1 com o percentual coberto; vazio = 100% |
+| `MV_TDCOBAV` | 0 | Dias após o vencimento para avisar a seguradora; 0 desliga o aviso |
 
 Os parâmetros só precisam ser criados no SX6 se o cliente quiser mudar o padrão. A criação vai
 documentada no [`README.md`](../README.md).

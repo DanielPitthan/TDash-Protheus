@@ -1,0 +1,190 @@
+#include "tlpp-core.th"
+#include "tlpp-probat.th"
+
+namespace tests.fin
+
+/*/{Protheus.doc} test_tdash_fin_credit
+Testes PROBAT do painel de crédito e cobertura (sem banco): limite, concentração, motivo do bloqueio e cobertura.
+@type class
+@author TDash
+@since 02/01/2027
+/*/
+@TestFixture()
+Class test_tdash_fin_credit
+    Public Method New() as Object
+
+    @Test('creditCustomers: crédito por loja e por cliente')
+    Public Method creditCustomers_StoreAndCustomer() as Logical
+
+    @Test('creditCustomers: cliente fora do cadastro entra sem limite')
+    Public Method creditCustomers_MissingCustomer() as Logical
+
+    @Test('creditStatus: dentro, perto, acima, vencido e sem limite')
+    Public Method creditStatus_Situations() as Logical
+
+    @Test('companyRoot: CNPJ, CPF e sem documento')
+    Public Method companyRoot_Documents() as Logical
+
+    @Test('concentration: por cliente e por raiz de CNPJ')
+    Public Method concentration_CustomerAndRoot() as Logical
+
+    @Test('creditBlockLabel: motivo conhecido e desconhecido')
+    Public Method creditBlockLabel_Codes() as Logical
+
+    @Test('coverTitles: do mais antigo para o mais novo, com participação')
+    Public Method coverTitles_OldestFirst() as Logical
+
+    @Test('isCovered: vencimento da cobertura')
+    Public Method isCovered_Dates() as Logical
+
+    @Test('dueBucket: a vencer e faixas de atraso')
+    Public Method dueBucket_Limits() as Logical
+EndClass
+
+Method New() as Object Class test_tdash_fin_credit
+Return Self
+
+Method creditCustomers_StoreAndCustomer() as Logical Class test_tdash_fin_credit
+    Local dToday  := SToD("20270131") as Date
+    Local aStores := { store("C1", "01", 1000), store("C1", "02", 500) } as Array
+    Local aTitles := { { "C1", "02", "20270110", 300 }, { "C1", "02", "20270210", 400 } } as Array
+    Local aOrders := { { "C1", "01", 200 } } as Array
+    Local aRows   := tdash.fin.u_creditCustomers(aTitles, aOrders, aStores, "L", dToday) as Array
+
+    tlpp.probat.assertEquals(Len(aRows), 2)
+    tlpp.probat.assertEquals(aRows[1]["key"], "C1-01")
+    tlpp.probat.assertEquals(aRows[1]["exposure"], 200)
+    tlpp.probat.assertEquals(aRows[2]["titles"], 700)
+    tlpp.probat.assertEquals(aRows[2]["usage"], 140)
+    tlpp.probat.assertEquals(aRows[2]["status"], "over")
+
+    // Por cliente: limite da primeira loja contra o saldo de todas
+    aRows := tdash.fin.u_creditCustomers(aTitles, aOrders, aStores, "C", dToday)
+    tlpp.probat.assertEquals(Len(aRows), 1)
+    tlpp.probat.assertEquals(aRows[1]["key"], "C1")
+    tlpp.probat.assertEquals(aRows[1]["limit"], 1000)
+    tlpp.probat.assertEquals(aRows[1]["exposure"], 900)
+    tlpp.probat.assertEquals(aRows[1]["status"], "near")
+Return .T.
+
+Method creditCustomers_MissingCustomer() as Logical Class test_tdash_fin_credit
+    Local aRows := tdash.fin.u_creditCustomers({ { "C9", "01", "20270110", 50 } }, {}, {}, "L", SToD("20270131")) as Array
+
+    tlpp.probat.assertEquals(Len(aRows), 1)
+    tlpp.probat.assertEquals(aRows[1]["name"], "C9")
+    tlpp.probat.assertEquals(aRows[1]["exposure"], 50)
+    tlpp.probat.assertEquals(aRows[1]["status"], "none")
+Return .T.
+
+Method creditStatus_Situations() as Logical Class test_tdash_fin_credit
+    Local dToday := SToD("20270131") as Date
+
+    tlpp.probat.assertEquals(tdash.fin.u_creditStatus(800, 1000, "", dToday), "ok")
+    tlpp.probat.assertEquals(tdash.fin.u_creditStatus(801, 1000, "", dToday), "near")
+    tlpp.probat.assertEquals(tdash.fin.u_creditStatus(1000, 1000, "", dToday), "near")
+    tlpp.probat.assertEquals(tdash.fin.u_creditStatus(1001, 1000, "", dToday), "over")
+    tlpp.probat.assertEquals(tdash.fin.u_creditStatus(10, 1000, "20270130", dToday), "expired")
+    tlpp.probat.assertEquals(tdash.fin.u_creditStatus(10, 1000, "20270131", dToday), "ok")
+    tlpp.probat.assertEquals(tdash.fin.u_creditStatus(1001, 1000, "20270130", dToday), "over_expired")
+    tlpp.probat.assertEquals(tdash.fin.u_creditStatus(10, 0, "20270130", dToday), "none")
+
+    tlpp.probat.assertEquals(tdash.fin.u_isCreditAlert("none"), .F.)
+    tlpp.probat.assertEquals(tdash.fin.u_isCreditAlert("ok"), .F.)
+    tlpp.probat.assertEquals(tdash.fin.u_isCreditAlert("near"), .T.)
+Return .T.
+
+Method companyRoot_Documents() as Logical Class test_tdash_fin_credit
+    tlpp.probat.assertEquals(tdash.fin.u_companyRoot("12345678000190", "C1"), "12345678")
+    tlpp.probat.assertEquals(tdash.fin.u_companyRoot("12345678901   ", "C1"), "12345678901")
+    tlpp.probat.assertEquals(tdash.fin.u_companyRoot("", "C1 "), "CC1")
+Return .T.
+
+Method concentration_CustomerAndRoot() as Logical Class test_tdash_fin_credit
+    Local aStores := { store("C1", "01", 0), store("C2", "01", 0), store("C3", "01", 0) } as Array
+    Local aTitles := { { "C1", "01", "", 30 }, { "C2", "01", "", 50 }, { "C3", "01", "", 20 } } as Array
+    Local aRows   := {} as Array
+    Local aGroups := {} as Array
+
+    // C1 e C3 são da mesma empresa
+    aStores[1]["document"] := "11111111000101"
+    aStores[2]["document"] := "22222222000101"
+    aStores[3]["document"] := "11111111000292"
+    aRows := tdash.fin.u_creditCustomers(aTitles, { { "C3", "01", 20 } }, aStores, "L", SToD("20270131"))
+
+    aGroups := tdash.fin.u_concentration(aRows, .F.)
+    tlpp.probat.assertEquals(Len(aGroups), 3)
+    tlpp.probat.assertEquals(aGroups[1][1], "C2")
+    tlpp.probat.assertEquals(tdash.fin.u_topShare(aGroups, 1), 41.7)
+    tlpp.probat.assertEquals(tdash.fin.u_topShare(aGroups, 5), 100)
+
+    aGroups := tdash.fin.u_concentration(aRows, .T.)
+    tlpp.probat.assertEquals(Len(aGroups), 2)
+    tlpp.probat.assertEquals(aGroups[1][1], "11111111")
+    tlpp.probat.assertEquals(aGroups[1][2], "Cliente C3")
+    tlpp.probat.assertEquals(aGroups[1][3], 70)
+    tlpp.probat.assertEquals(tdash.fin.u_topShare({}, 5), 0)
+Return .T.
+
+Method creditBlockLabel_Codes() as Logical Class test_tdash_fin_credit
+    tlpp.probat.assertEquals(tdash.fin.u_creditBlockLabel("01"), "Limite de crédito excedido")
+    tlpp.probat.assertEquals(tdash.fin.u_creditBlockLabel("77"), "Bloqueio 77")
+Return .T.
+
+Method coverTitles_OldestFirst() as Logical Class test_tdash_fin_credit
+    Local aTitles := { { "", 100 }, { "20270210", 100 }, { "20270110", 100 } } as Array
+    Local aParts  := tdash.fin.u_coverTitles(aTitles, 150, 90) as Array
+
+    tlpp.probat.assertEquals(aParts[1][1], "20270110")
+    tlpp.probat.assertEquals(aParts[1][3], 90)
+    tlpp.probat.assertEquals(aParts[2][3], 60)
+    tlpp.probat.assertEquals(aParts[3][1], "")
+    tlpp.probat.assertEquals(aParts[3][3], 0)
+
+    // Sem percentual informado, cobre o título inteiro
+    aParts := tdash.fin.u_coverTitles(aTitles, 1000, 0)
+    tlpp.probat.assertEquals(tdash.core.u_sumColumn(aParts, 3), 300)
+    aParts := tdash.fin.u_coverTitles(aTitles, 0, 90)
+    tlpp.probat.assertEquals(tdash.core.u_sumColumn(aParts, 3), 0)
+Return .T.
+
+Method isCovered_Dates() as Logical Class test_tdash_fin_credit
+    tlpp.probat.assertEquals(tdash.fin.u_isCovered(100, "", "20270131"), .T.)
+    tlpp.probat.assertEquals(tdash.fin.u_isCovered(100, "20270131", "20270131"), .T.)
+    tlpp.probat.assertEquals(tdash.fin.u_isCovered(100, "20270130", "20270131"), .F.)
+    tlpp.probat.assertEquals(tdash.fin.u_isCovered(0, "", "20270131"), .F.)
+Return .T.
+
+Method dueBucket_Limits() as Logical Class test_tdash_fin_credit
+    Local dToday := SToD("20270131") as Date
+
+    tlpp.probat.assertEquals(Len(tdash.fin.u_dueBuckets()), 6)
+    tlpp.probat.assertEquals(tdash.fin.u_dueBucket("", dToday), 1)
+    tlpp.probat.assertEquals(tdash.fin.u_dueBucket("20270131", dToday), 1)
+    tlpp.probat.assertEquals(tdash.fin.u_dueBucket("20270130", dToday), 2)
+    tlpp.probat.assertEquals(tdash.fin.u_dueBucket("20261231", dToday), 3)
+    tlpp.probat.assertEquals(tdash.fin.u_dueBucket("20250101", dToday), 6)
+Return .T.
+
+/*/{Protheus.doc} store
+Loja do cadastro para os testes.
+@type static function
+@author TDash
+@since 02/01/2027
+@param cCode, character, código
+@param cStore, character, loja
+@param nLimit, numeric, limite de crédito
+@return json, no formato de TDashFinCreditRepository:customers
+/*/
+Static Function store(cCode as Character, cStore as Character, nLimit as Numeric) as Json
+    Local jStore := JsonObject():New() as Json
+
+    jStore["code"]         := cCode
+    jStore["store"]        := cStore
+    jStore["name"]         := "Cliente " + cCode
+    jStore["document"]     := ""
+    jStore["limit"]        := nLimit
+    jStore["limitDue"]     := ""
+    jStore["coverAmount"]  := 0
+    jStore["coverDue"]     := ""
+    jStore["coverPercent"] := 0
+Return jStore

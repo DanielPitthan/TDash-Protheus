@@ -16,7 +16,8 @@
 /*/{Protheus.doc} TDashFinApi
 APIs de negócio do Financeiro para o TDash.
 Rotas: catalog, kpis, series/:id, breakdown/:id, list/:id (prefixo /tdash/v1/fin).
-Os indicadores fin.party_* (posição de um cliente ou fornecedor) são atendidos por TDashFinParty.
+Os indicadores fin.party_* (posição de um cliente ou fornecedor) são atendidos por TDashFinParty; os fin.credit_* e
+fin.cover_* (crédito e cobertura da carteira), por TDashFinCredit.
 Indicadores e regras: docs/10-catalogo-de-indicadores.md (seção Financeiro).
 Formato das respostas (o que o app espera): docs/02-contrato-de-resposta.md.
 @type class
@@ -62,10 +63,14 @@ method getCatalog() class TDashFinApi
     local jBody    := jsonObject():new() as json
     local aCatalog := aClone(finCatalog()) as array
     local aParty   := tdash.fin.u_partyCatalog() as array
+    local aCredit  := TDashFinCredit():new(Date()):catalog() as array
     local nX       := 0 as numeric
 
     for nX := 1 to Len(aParty)
         aAdd(aCatalog, aParty[nX])
+    next nX
+    for nX := 1 to Len(aCredit)
+        aAdd(aCatalog, aCredit[nX])
     next nX
     jBody["items"] := tdash.core.u_catalogItems(aCatalog)
     oHelper:setCacheHeaders(TTL_EST)
@@ -76,6 +81,8 @@ return .T.
 GET /tdash/v1/fin/kpis?ids=a,b&dateFrom=AAAAMMDD&dateTo=AAAAMMDD&compare=none|prev|yoy
 Saldos (a receber, a pagar, bancário) são posição de hoje e não têm comparação; prazos médios
 (PMR/PMP) usam o período e aceitam comparação.
+Cartão de crédito ou cobertura que o ambiente não tem (ex.: sem MV_TDCOBVL) fica fora da resposta; se não sobrar nenhum, 404.
+Assim um cartão fixado no Início do app não derruba os outros do Financeiro.
 @type method
 @author TDash
 @since 20/10/2026
@@ -85,8 +92,11 @@ method getKpis() class TDashFinApi
     local oRequest := tdash.core.TDashRequest():new() as object
     local oHelper  := tdash.core.TDashResponseHelper():new() as object
     local oParty   as object
+    local oCredit  as object
     local oPeriod  := tdash.core.TDashPeriod():new() as object
     local jBody    := jsonObject():new() as json
+    local aCatalog := {} as array
+    local aActive  := {} as array
     local aIds     := {} as array
     local aItems   := {} as array
     local aDef     := {} as array
@@ -114,17 +124,41 @@ method getKpis() class TDashFinApi
         return .T.
     endIf
 
+    aCatalog := finCatalog()
+    if AScan(aIds, {|x| tdash.fin.u_isCreditId(x)}) > 0
+        oCredit := TDashFinCredit():new(dToday)
+        aActive := oCredit:catalog()
+        for nX := 1 to Len(aActive)
+            aAdd(aCatalog, aActive[nX])
+        next nX
+    endIf
+
+    aActive := {}
     for nX := 1 to Len(aIds)
-        if Len(tdash.core.u_findIndicator(finCatalog(), aIds[nX], "kpi")) == 0
+        if Len(tdash.core.u_findIndicator(aCatalog, aIds[nX], "kpi")) > 0
+            aAdd(aActive, aIds[nX])
+        elseIf Len(tdash.core.u_findIndicator(tdash.fin.u_creditCatalog(), aIds[nX], "kpi")) == 0
             oHelper:notFound(AllTrim(aIds[nX]), "fin")
             return .T.
         endIf
     next nX
+    if Len(aActive) == 0
+        oCredit:notFound(AllTrim(aIds[1]), oHelper)
+        return .T.
+    endIf
+    aIds := aActive
 
     TRY
         for nX := 1 to Len(aIds)
-            aDef     := tdash.core.u_findIndicator(finCatalog(), aIds[nX], "kpi")
-            nValue   := ::kpiValue(aDef[1], oPeriod:dFrom, oPeriod:dTo, dToday)
+            aDef     := tdash.core.u_findIndicator(aCatalog, aIds[nX], "kpi")
+            if tdash.fin.u_isCreditId(aDef[1])
+                if !oCredit:hasValue(aDef[1])
+                    loop
+                endIf
+                nValue := oCredit:kpiValue(aDef[1])
+            else
+                nValue := ::kpiValue(aDef[1], oPeriod:dFrom, oPeriod:dTo, dToday)
+            endIf
             lCompare := oPeriod:hasCompare() .and. (aDef[1] == "fin.dso" .or. aDef[1] == "fin.dpo")
             nPrev    := 0
             if lCompare
@@ -268,6 +302,7 @@ method getBreakdown() class TDashFinApi
     local oRequest := tdash.core.TDashRequest():new() as object
     local oHelper  := tdash.core.TDashResponseHelper():new() as object
     local oParty   as object
+    local oCredit  as object
     local oPeriod  := tdash.core.TDashPeriod():new() as object
     local oRepo    := TDashFinRepository():new() as object
     local jBody    := jsonObject():new() as json
@@ -282,6 +317,10 @@ method getBreakdown() class TDashFinApi
     if tdash.fin.u_isPartyId(cId)
         oParty := TDashFinParty():new()
         return oParty:breakdown(cId, oRequest, oHelper)
+    endIf
+    if tdash.fin.u_isCreditId(cId)
+        oCredit := TDashFinCredit():new(Date())
+        return oCredit:breakdown(cId, oRequest, oHelper)
     endIf
 
     aDef := tdash.core.u_findIndicator(finCatalog(), cId, "breakdown")
@@ -351,6 +390,7 @@ method getList() class TDashFinApi
     local oRequest  := tdash.core.TDashRequest():new() as object
     local oHelper   := tdash.core.TDashResponseHelper():new() as object
     local oParty    as object
+    local oCredit   as object
     local oRepo     := TDashFinRepository():new() as object
     local jBody     as json
     local aDef      := {} as array
@@ -364,6 +404,10 @@ method getList() class TDashFinApi
     if tdash.fin.u_isPartyId(cId)
         oParty := TDashFinParty():new()
         return oParty:list(cId, oRequest, oHelper)
+    endIf
+    if tdash.fin.u_isCreditId(cId)
+        oCredit := TDashFinCredit():new(Date())
+        return oCredit:list(cId, oRequest, oHelper)
     endIf
 
     aDef := tdash.core.u_findIndicator(finCatalog(), cId, "list")

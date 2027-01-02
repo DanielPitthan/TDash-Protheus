@@ -38,6 +38,8 @@ class TDashFinForecast
     public method new(oRepo as object, dToday as date)
     public method expectedFlow(cSide as character, nDays as numeric) as array
     public method titlesAtRisk() as array
+    public method loadReceivables() as logical
+    public method lossChance(cCode as character, cDue as character) as numeric
     public method hasHistory() as logical
 
     private method loadHistory(cSide as character)
@@ -121,6 +123,36 @@ method titlesAtRisk() as array class TDashFinForecast
         aSort(aRows, , , {|a, b| a[6] > b[6] .or. (a[6] == b[6] .and. a[1] + a[3] < b[1] + b[3])})
     endIf
 return aRows
+
+/*/{Protheus.doc} loadReceivables
+Carrega o histórico de pagamento dos clientes. Chame uma vez antes de lossChance.
+@type method
+@author TDash
+@since 02/01/2027
+@return logical, .T. com histórico suficiente para estimar
+/*/
+method loadReceivables() as logical class TDashFinForecast
+    ::loadHistory("R")
+return ::hasHistory()
+
+/*/{Protheus.doc} lossChance
+Chance de um título a receber não ser pago até completar MAX_DELAY dias de atraso, pela curva do cliente. O que já passou
+disso vale 1: a curva não enxerga além da janela, e contar como recuperável seria otimista.
+@type method
+@author TDash
+@since 02/01/2027
+@param cCode, character, código do cliente
+@param cDue, character, vencimento real AAAAMMDD
+@return numeric, 0 a 1
+/*/
+method lossChance(cCode as character, cDue as character) as numeric class TDashFinForecast
+    local nLate   := tdash.core.u_daysBetween(SToD(cDue), ::dToday) as numeric
+    local nChance := 1 as numeric
+
+    if nLate <= MAX_DELAY
+        nChance := tdash.fin.u_unpaidChance(::curveOf(cCode), nLate, MAX_DELAY)
+    endIf
+return nChance
 
 /*/{Protheus.doc} loadHistory
 Lê o histórico de pagamento de um lado e calcula a curva geral.

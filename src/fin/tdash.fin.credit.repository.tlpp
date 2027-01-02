@@ -1,0 +1,296 @@
+#include 'tlpp-core.th'
+#include 'totvs.ch'
+
+namespace tdash.fin
+
+/*/{Protheus.doc} TDashFinCreditRepository
+Consultas do painel de crédito e cobertura (SA1, SE1, SC5, SC6, SC9, SF4).
+Regras de cada indicador: docs/10-catalogo-de-indicadores.md (Financeiro, crédito e cobertura).
+Os títulos usam as mesmas exclusões de tipo dos saldos do Financeiro, para o total bater com fin.receivable_open.
+@type class
+@author TDash
+@since 02/01/2027
+/*/
+class TDashFinCreditRepository
+    private data oFin as object
+
+    public method new(oFin as object)
+    public method receivables() as array
+    public method pendingOrders() as array
+    public method customers(jCover as json) as array
+    public method blockedOrders() as array
+    public method overdueBetween(dFrom as date, dTo as date) as array
+
+    private method titleWhere() as character
+    private method orderFrom() as character
+endclass
+
+/*/{Protheus.doc} new
+Construtor.
+@type method
+@author TDash
+@since 02/01/2027
+@param oFin, object, TDashFinRepository (tipos de título que não são dívida)
+/*/
+method new(oFin as object) class TDashFinCreditRepository
+    ::oFin := oFin
+return self
+
+/*/{Protheus.doc} receivables
+Saldo a receber em aberto por cliente, loja e vencimento real (vencidos e a vencer).
+@type method
+@author TDash
+@since 02/01/2027
+@return array, { { código, loja, vencimento AAAAMMDD, saldo }, ... }
+/*/
+method receivables() as array class TDashFinCreditRepository
+    local aRows  := {} as array
+    local cQry   := "" as character
+    local cAlias := "" as character
+    local oQuery as object
+
+    cQry := " SELECT E1.E1_CLIENTE CODIGO, E1.E1_LOJA LOJA, E1.E1_VENCREA VENC, SUM(E1.E1_SALDO) SALDO "
+    cQry += " FROM " + RetSqlName("SE1") + " E1 "
+    cQry += " WHERE " + ::titleWhere()
+    cQry += " GROUP BY E1.E1_CLIENTE, E1.E1_LOJA, E1.E1_VENCREA "
+
+    oQuery := tdash.core.TDashQuery():new(cQry)
+    oQuery:setString(1, FWxFilial("SE1"))
+    oQuery:setIn(2, ::oFin:excludedTypes("R"))
+    if oQuery:open()
+        cAlias := oQuery:getAlias()
+        while !(cAlias)->(Eof())
+            aAdd(aRows, { AllTrim((cAlias)->CODIGO), AllTrim((cAlias)->LOJA), AllTrim((cAlias)->VENC), (cAlias)->SALDO })
+            (cAlias)->(DbSkip())
+        endDo
+        oQuery:close()
+    endIf
+return aRows
+
+/*/{Protheus.doc} pendingOrders
+Pedidos de venda ainda não faturados por cliente e loja, a preço de venda.
+Diferente de fat.backlog em dois pontos: conta também a quantidade já liberada (C6_QTDEMP), que continua sendo risco até
+virar título, e só os itens cuja TES gera duplicata.
+@type method
+@author TDash
+@since 02/01/2027
+@return array, { { código, loja, valor }, ... }
+/*/
+method pendingOrders() as array class TDashFinCreditRepository
+    local aRows  := {} as array
+    local cQry   := "" as character
+    local cAlias := "" as character
+    local oQuery as object
+
+    cQry := " SELECT C5.C5_CLIENTE CODIGO, C5.C5_LOJACLI LOJA, SUM((C6.C6_QTDVEN - C6.C6_QTDENT) * C6.C6_PRCVEN) VALOR "
+    cQry += ::orderFrom()
+    cQry += " GROUP BY C5.C5_CLIENTE, C5.C5_LOJACLI "
+
+    oQuery := tdash.core.TDashQuery():new(cQry)
+    oQuery:setString(1, FWxFilial("SC5"))
+    oQuery:setString(2, FWxFilial("SF4"))
+    oQuery:setString(3, FWxFilial("SC6"))
+    if oQuery:open()
+        cAlias := oQuery:getAlias()
+        while !(cAlias)->(Eof())
+            aAdd(aRows, { AllTrim((cAlias)->CODIGO), AllTrim((cAlias)->LOJA), (cAlias)->VALOR })
+            (cAlias)->(DbSkip())
+        endDo
+        oQuery:close()
+    endIf
+return aRows
+
+/*/{Protheus.doc} customers
+Cadastro dos clientes com título em aberto ou pedido em carteira. Vêm todas as lojas do código: no crédito por cliente, a
+loja que define o limite pode não ter saldo.
+@type method
+@author TDash
+@since 02/01/2027
+@param jCover, json, campos da SA1 com a cobertura { amount, due, percent }; vazios quando não configurados. Os nomes
+       vão direto no SQL: só use os já conferidos no cadastro (TDashFinCredit:coverFields)
+@return array, lojas (json) { code, store, name, document, limit, limitDue, coverAmount, coverDue, coverPercent }, em
+        ordem de código e loja
+/*/
+method customers(jCover as json) as array class TDashFinCreditRepository
+    local aRows  := {} as array
+    local jRow   as json
+    local cQry   := "" as character
+    local cAlias := "" as character
+    local oQuery as object
+
+    cQry := " SELECT A1.A1_COD CODIGO, A1.A1_LOJA LOJA, A1.A1_NOME NOME, A1.A1_CGC CGC, A1.A1_LC LC, A1.A1_VENCLC VENCLC "
+    if !Empty(jCover["amount"])
+        cQry += " , A1." + jCover["amount"] + " COBVALOR "
+    endIf
+    if !Empty(jCover["due"])
+        cQry += " , A1." + jCover["due"] + " COBVENC "
+    endIf
+    if !Empty(jCover["percent"])
+        cQry += " , A1." + jCover["percent"] + " COBPERC "
+    endIf
+    cQry += " FROM " + RetSqlName("SA1") + " A1 "
+    cQry += " WHERE A1.A1_FILIAL = ? "
+    cQry += " AND A1.D_E_L_E_T_ = ' ' "
+    cQry += " AND ( A1.A1_COD IN ( SELECT E1.E1_CLIENTE FROM " + RetSqlName("SE1") + " E1 WHERE " + ::titleWhere() + " ) "
+    cQry += "       OR A1.A1_COD IN ( SELECT C5.C5_CLIENTE " + ::orderFrom() + " ) ) "
+    cQry += " ORDER BY A1.A1_COD, A1.A1_LOJA "
+
+    oQuery := tdash.core.TDashQuery():new(cQry)
+    oQuery:setString(1, FWxFilial("SA1"))
+    oQuery:setString(2, FWxFilial("SE1"))
+    oQuery:setIn(3, ::oFin:excludedTypes("R"))
+    oQuery:setString(4, FWxFilial("SC5"))
+    oQuery:setString(5, FWxFilial("SF4"))
+    oQuery:setString(6, FWxFilial("SC6"))
+    if oQuery:open()
+        cAlias := oQuery:getAlias()
+        while !(cAlias)->(Eof())
+            jRow := jsonObject():new()
+            jRow["code"]         := AllTrim((cAlias)->CODIGO)
+            jRow["store"]        := AllTrim((cAlias)->LOJA)
+            jRow["name"]         := AllTrim((cAlias)->NOME)
+            jRow["document"]     := AllTrim((cAlias)->CGC)
+            jRow["limit"]        := (cAlias)->LC
+            jRow["limitDue"]     := AllTrim((cAlias)->VENCLC)
+            jRow["coverAmount"]  := 0
+            jRow["coverDue"]     := ""
+            jRow["coverPercent"] := 0
+            if !Empty(jCover["amount"])
+                jRow["coverAmount"] := (cAlias)->COBVALOR
+            endIf
+            if !Empty(jCover["due"])
+                jRow["coverDue"] := AllTrim((cAlias)->COBVENC)
+            endIf
+            if !Empty(jCover["percent"])
+                jRow["coverPercent"] := (cAlias)->COBPERC
+            endIf
+            aAdd(aRows, jRow)
+            (cAlias)->(DbSkip())
+        endDo
+        oQuery:close()
+    endIf
+return aRows
+
+/*/{Protheus.doc} blockedOrders
+Pedidos liberados e parados na análise de crédito: C9_BLCRED preenchido, menos "10" (já faturado) e "ZZ" (já faturado em
+bases antigas). Um item por pedido e motivo, do maior valor para o menor.
+@type method
+@author TDash
+@since 02/01/2027
+@return array, { { pedido, cliente, motivo (C9_BLCRED), liberação mais antiga AAAAMMDD, valor }, ... }
+/*/
+method blockedOrders() as array class TDashFinCreditRepository
+    local aRows  := {} as array
+    local cName  := "" as character
+    local cQry   := "" as character
+    local cAlias := "" as character
+    local oQuery as object
+
+    cQry := " SELECT C9.C9_PEDIDO PEDIDO, C9.C9_CLIENTE CODIGO, C9.C9_LOJA LOJA, C9.C9_BLCRED MOTIVO, "
+    cQry += " MAX(A1.A1_NOME) NOME, MIN(C9.C9_DATALIB) LIBERADO, SUM(C9.C9_QTDLIB * C9.C9_PRCVEN) VALOR "
+    cQry += " FROM " + RetSqlName("SC9") + " C9 "
+    cQry += " LEFT JOIN " + RetSqlName("SA1") + " A1 ON A1.A1_FILIAL = ? AND A1.A1_COD = C9.C9_CLIENTE "
+    cQry += "  AND A1.A1_LOJA = C9.C9_LOJA AND A1.D_E_L_E_T_ = ' ' "
+    cQry += " WHERE C9.C9_FILIAL = ? "
+    cQry += " AND C9.C9_BLCRED NOT IN ('  ','10','ZZ') "
+    cQry += " AND C9.C9_NFISCAL = ' ' "
+    cQry += " AND C9.D_E_L_E_T_ = ' ' "
+    cQry += " GROUP BY C9.C9_PEDIDO, C9.C9_CLIENTE, C9.C9_LOJA, C9.C9_BLCRED "
+    cQry += " ORDER BY SUM(C9.C9_QTDLIB * C9.C9_PRCVEN) DESC, C9.C9_PEDIDO, C9.C9_BLCRED "
+
+    oQuery := tdash.core.TDashQuery():new(cQry)
+    oQuery:setString(1, FWxFilial("SA1"))
+    oQuery:setString(2, FWxFilial("SC9"))
+    if oQuery:open()
+        cAlias := oQuery:getAlias()
+        while !(cAlias)->(Eof())
+            cName := ""
+            if valType((cAlias)->NOME) == "C"
+                cName := AllTrim((cAlias)->NOME)
+            endIf
+            if Empty(cName)
+                cName := AllTrim((cAlias)->CODIGO) + "-" + AllTrim((cAlias)->LOJA)
+            endIf
+            aAdd(aRows, { AllTrim((cAlias)->PEDIDO), cName, AllTrim((cAlias)->MOTIVO), AllTrim((cAlias)->LIBERADO), (cAlias)->VALOR })
+            (cAlias)->(DbSkip())
+        endDo
+        oQuery:close()
+    endIf
+return aRows
+
+/*/{Protheus.doc} overdueBetween
+Títulos em aberto com vencimento real no intervalo, um por linha, do mais antigo para o mais novo.
+@type method
+@author TDash
+@since 02/01/2027
+@param dFrom, date, primeiro vencimento
+@param dTo, date, último vencimento
+@return array, { { código, loja, título, emissão AAAAMMDD, vencimento AAAAMMDD, saldo }, ... }
+/*/
+method overdueBetween(dFrom as date, dTo as date) as array class TDashFinCreditRepository
+    local aRows     := {} as array
+    local cQry      := "" as character
+    local cAlias    := "" as character
+    local cDocument := "" as character
+    local oQuery    as object
+
+    cQry := " SELECT E1.E1_CLIENTE CODIGO, E1.E1_LOJA LOJA, E1.E1_PREFIXO PREFIXO, E1.E1_NUM NUM, E1.E1_PARCELA PARCELA, "
+    cQry += " E1.E1_TIPO TIPO, E1.E1_EMISSAO EMISSAO, E1.E1_VENCREA VENC, E1.E1_SALDO SALDO "
+    cQry += " FROM " + RetSqlName("SE1") + " E1 "
+    cQry += " WHERE " + ::titleWhere()
+    cQry += " AND E1.E1_VENCREA BETWEEN ? AND ? "
+    cQry += " ORDER BY E1.E1_VENCREA, E1.E1_PREFIXO, E1.E1_NUM, E1.E1_PARCELA, E1.E1_TIPO "
+
+    oQuery := tdash.core.TDashQuery():new(cQry)
+    oQuery:setString(1, FWxFilial("SE1"))
+    oQuery:setIn(2, ::oFin:excludedTypes("R"))
+    oQuery:setString(3, DToS(dFrom))
+    oQuery:setString(4, DToS(dTo))
+    if oQuery:open()
+        cAlias := oQuery:getAlias()
+        while !(cAlias)->(Eof())
+            cDocument := AllTrim((cAlias)->PREFIXO) + " " + AllTrim((cAlias)->NUM) + " " + AllTrim((cAlias)->PARCELA) + " " + AllTrim((cAlias)->TIPO)
+            aAdd(aRows, { AllTrim((cAlias)->CODIGO), AllTrim((cAlias)->LOJA), cDocument, AllTrim((cAlias)->EMISSAO), AllTrim((cAlias)->VENC), (cAlias)->SALDO })
+            (cAlias)->(DbSkip())
+        endDo
+        oQuery:close()
+    endIf
+return aRows
+
+/*/{Protheus.doc} titleWhere
+Condições dos títulos a receber em aberto (alias E1). Binds: filial da SE1 e tipos excluídos.
+@type method
+@author TDash
+@since 02/01/2027
+@return character, condições, sem o WHERE
+/*/
+method titleWhere() as character class TDashFinCreditRepository
+    local cWhere := "" as character
+
+    cWhere := " E1.E1_FILIAL = ? "
+    cWhere += " AND E1.E1_SALDO >= 0.01 "
+    cWhere += " AND E1.E1_TIPO NOT IN (?) "
+    cWhere += " AND E1.D_E_L_E_T_ = ' ' "
+return cWhere
+
+/*/{Protheus.doc} orderFrom
+FROM e WHERE dos itens de pedido ainda não faturados que vão gerar título. Pedidos de devolução e beneficiamento (C5_TIPO
+"D" e "B") ficam fora: neles o código é de fornecedor. Binds: filial da SC5, da SF4 e da SC6.
+@type method
+@author TDash
+@since 02/01/2027
+@return character, cláusulas
+/*/
+method orderFrom() as character class TDashFinCreditRepository
+    local cFrom := "" as character
+
+    cFrom := " FROM " + RetSqlName("SC6") + " C6 "
+    cFrom += " INNER JOIN " + RetSqlName("SC5") + " C5 ON C5.C5_FILIAL = ? AND C5.C5_NUM = C6.C6_NUM "
+    cFrom += "  AND C5.C5_TIPO NOT IN ('D','B') AND C5.D_E_L_E_T_ = ' ' "
+    cFrom += " INNER JOIN " + RetSqlName("SF4") + " F4 ON F4.F4_FILIAL = ? AND F4.F4_CODIGO = C6.C6_TES "
+    cFrom += "  AND F4.F4_DUPLIC = 'S' AND F4.D_E_L_E_T_ = ' ' "
+    cFrom += " WHERE C6.C6_FILIAL = ? "
+    cFrom += " AND C6.C6_BLQ <> 'R' "
+    cFrom += " AND C6.C6_QTDENT < C6.C6_QTDVEN "
+    cFrom += " AND C6.D_E_L_E_T_ = ' ' "
+return cFrom

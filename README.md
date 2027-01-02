@@ -48,6 +48,9 @@ administrativo@azsistemas.tech.
 | `src/fin/tdash.fin.party.api.tlpp` | Classe `TDashFinParty`: posição do cliente e do fornecedor (indicadores `fin.party_*`, chamados pela `TDashFinApi`); lê `MV_CREDCLI` |
 | `src/fin/tdash.fin.party.repository.tlpp` | Classe `TDashFinPartyRepository`: SA1, SA2, SE1, SE2, SE5 do cliente ou fornecedor |
 | `src/fin/tdash.fin.party.rules.tlpp` | `User Function`s sem banco: faixas de atraso, validação do código, junção das lojas |
+| `src/fin/tdash.fin.credit.api.tlpp` | Classe `TDashFinCredit`: exposição, limites, concentração, pedidos parados e cobertura (indicadores `fin.credit_*` e `fin.cover_*`, chamados pela `TDashFinApi`); lê `MV_CREDCLI` e `MV_TDCOB*` |
+| `src/fin/tdash.fin.credit.repository.tlpp` | Classe `TDashFinCreditRepository`: SA1, SE1, SC5, SC6, SC9, SF4 |
+| `src/fin/tdash.fin.credit.rules.tlpp` | `User Function`s sem banco: situação do limite, raiz do CNPJ, concentração, divisão dos títulos pela cobertura |
 | `src/fat/tdash.fat.api.tlpp` | Classe `TDashFatApi`: `GET /tdash/v1/fat/{catalog,kpis,series/:id,breakdown/:id,list/:id}` |
 | `src/fat/tdash.fat.repository.tlpp` | Classe `TDashFatRepository`: SD2, SF2, SF4, SD1, SC6, SCT, SA1, SA3, SB1 |
 | `src/fat/tdash.fat.forecast.tlpp` | Classe `TDashFatForecast`: previsão de fechamento do mês |
@@ -87,6 +90,7 @@ administrativo@azsistemas.tech.
 | `tests/pcp/test_tdash_pcp_time.tlpp` | 6 testes PROBAT da conversão de tempo da SH6 (normal e centesimal) |
 | `tests/pcp/test_tdash_pcp_material.tlpp` | 4 testes PROBAT do balanço de matéria-prima |
 | `tests/fin/test_tdash_fin_party.tlpp` | 5 testes PROBAT da posição do cliente e do fornecedor |
+| `tests/fin/test_tdash_fin_credit.tlpp` | 9 testes PROBAT do crédito e da cobertura |
 | `tests/ctb/test_tdash_ctb_rollup.tlpp` | 6 testes PROBAT da totalização das linhas da visão gerencial |
 | `tests/ctb/test_tdash_ctb_months.tlpp` | 5 testes PROBAT do período em meses inteiros |
 | `tests/gpe/test_tdash_gpe_rules.tlpp` | 13 testes PROBAT das regras do RH |
@@ -175,7 +179,9 @@ indicadores). Hoje a API lê:
 - no RH, `MV_TDMINGR` (grupo mínimo da LGPD, padrão 5), `MV_TDCATEX` (categorias fora do quadro, padrão `A,P`) e
   `MV_TDROTEX` (roteiros fora da folha, padrão `ADI,131,AUT`);
 - no Fiscal, `MV_TDRTCURL` (endereço da calculadora da reforma tributária, padrão a API pública de testes da Receita;
-  HTTPS precisa da seção SSL no `appserver.ini`).
+  HTTPS precisa da seção SSL no `appserver.ini`);
+- no Financeiro, `MV_TDCOBVL`, `MV_TDCOBDT`, `MV_TDCOBPC` e `MV_TDCOBAV`, que ligam a cobertura por seguro ou garantia
+  (sem `MV_TDCOBVL`, a parte de cobertura não aparece).
 
 Os demais entram junto com os indicadores que dependem deles.
 

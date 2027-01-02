@@ -1,0 +1,700 @@
+#include 'tlpp-core.th'
+#include 'tlpp-rest.th'
+#include 'totvs.ch'
+
+// Validade das respostas (segundos)
+#define TTL_TAT 1800
+
+#define DEFAULT_TOP       10
+#define DEFAULT_PAGE_SIZE 20
+// Coberturas a vencer: janela em dias
+#define EXPIRING_DAYS     60
+// Aviso à seguradora: dias de antecedência em que o título aparece
+#define NOTICE_WINDOW     15
+
+/*/{Protheus.doc} TDashFinCredit
+Painel de crédito e cobertura da carteira a receber. Não publica rotas: a TDashFinApi repassa para cá os indicadores
+fin.credit_* (limites, com campos padrão) e fin.cover_* (seguro ou garantia).
+
+O Protheus não tem campo padrão para a cobertura do cliente. Cada empresa cria os seus na SA1 e informa os nomes em
+MV_TDCOBVL (valor coberto, numérico), MV_TDCOBDT (vencimento, data) e MV_TDCOBPC (percentual coberto, numérico). Só o
+primeiro é obrigatório: sem ele, os indicadores fin.cover_* não existem (404) e o app não mostra a parte de cobertura.
+MV_TDCOBAV é o prazo da apólice para avisar a seguradora, em dias depois do vencimento; 0 desliga esse aviso.
+Regras: docs/10-catalogo-de-indicadores.md (Financeiro, crédito e cobertura).
+Formato das respostas: docs/02-contrato-de-resposta.md.
+@type class
+@author TDash
+@since 02/01/2027
+/*/
+namespace tdash.fin
+
+class TDashFinCredit
+    private data oFin       as object
+    private data oRepo      as object
+    private data oForecast  as object
+    private data dToday     as date
+    private data jFields    as json
+    private data cCoverError as character
+    private data nNoticeDays as numeric
+    private data cMode      as character
+    private data lLoaded    as logical
+    private data lCovered   as logical
+    private data lHistory   as logical
+    private data aTitles    as array
+    private data aRows      as array
+    private data aBlocked   as array
+    private data lBlocked   as logical
+
+    public method new(dToday as date)
+    public method catalog() as array
+    public method coverError() as character
+    public method hasValue(cId as character) as logical
+    public method kpiValue(cId as character) as numeric
+    public method breakdown(cId as character, oRequest as object, oHelper as object) as logical
+    public method list(cId as character, oRequest as object, oHelper as object) as logical
+
+    private method coverFields()
+    private method load()
+    private method loadCover()
+    private method blocked() as array
+    private method coverBuckets(lCoveredPart as logical) as array
+    private method listRows(cId as character) as json
+    private method noticeRows() as array
+    public method notFound(cId as character, oHelper as object)
+endclass
+
+/*/{Protheus.doc} new
+Construtor. Lê os parâmetros; as consultas só rodam quando um indicador precisa delas.
+@type method
+@author TDash
+@since 02/01/2027
+@param dToday, date, data do servidor
+/*/
+method new(dToday as date) class TDashFinCredit
+    ::dToday      := dToday
+    ::oFin        := TDashFinRepository():new()
+    ::oRepo       := TDashFinCreditRepository():new(::oFin)
+    ::cMode       := Upper(AllTrim(SuperGetMV("MV_CREDCLI", .F., "L")))
+    ::nNoticeDays := Val(cValToChar(SuperGetMV("MV_TDCOBAV", .F., 0)))
+    ::lLoaded     := .F.
+    ::lCovered    := .F.
+    ::lHistory    := .F.
+    ::aTitles     := {}
+    ::aRows       := {}
+    ::aBlocked    := {}
+    ::lBlocked    := .F.
+    ::coverFields()
+return self
+
+/*/{Protheus.doc} coverFields
+Lê e confere os campos de cobertura. O nome vem de parâmetro e vai para o SQL: só é aceito se for um campo que existe na
+SA1, com o tipo esperado. Campo inválido desliga a cobertura inteira e guarda o motivo em cCoverError.
+@type method
+@author TDash
+@since 02/01/2027
+/*/
+method coverFields() class TDashFinCredit
+    local aParams := {;
+        { "amount",  "MV_TDCOBVL", "N", "numérico" },;
+        { "due",     "MV_TDCOBDT", "D", "data" },;
+        { "percent", "MV_TDCOBPC", "N", "numérico" } } as array
+    local cField := "" as character
+    local nX     := 0 as numeric
+    local nPos   := 0 as numeric
+
+    ::jFields     := jsonObject():new()
+    ::cCoverError := ""
+
+    DbSelectArea("SA1")
+    for nX := 1 to Len(aParams)
+        cField := Upper(AllTrim(cValToChar(SuperGetMV(aParams[nX][2], .F., ""))))
+        ::jFields[aParams[nX][1]] := cField
+        if !Empty(cField) .and. Empty(::cCoverError)
+            nPos := SA1->(FieldPos(cField))
+            if nPos == 0 .or. valType(SA1->(FieldGet(nPos))) <> aParams[nX][3]
+                ::cCoverError := "Confira o parâmetro " + aParams[nX][2] + ": " + cField + " precisa ser um campo do tipo " + aParams[nX][4] + " no cadastro de clientes (SA1)."
+            endIf
+        endIf
+    next nX
+
+    if Empty(::jFields["amount"]) .or. !Empty(::cCoverError)
+        ::jFields["amount"]  := ""
+        ::jFields["due"]     := ""
+        ::jFields["percent"] := ""
+    endIf
+return
+
+/*/{Protheus.doc} coverError
+O que está errado nos parâmetros da cobertura; vazio quando estão certos ou não são usados.
+@type method
+@author TDash
+@since 02/01/2027
+@return character, mensagem
+/*/
+method coverError() as character class TDashFinCredit
+return ::cCoverError
+
+/*/{Protheus.doc} catalog
+Indicadores disponíveis neste ambiente: os de cobertura só entram com MV_TDCOBVL configurado e o aviso à seguradora,
+com MV_TDCOBAV.
+@type method
+@author TDash
+@since 02/01/2027
+@return array, indicadores { id, tipos, título, unidade, sentido, ttl }
+/*/
+method catalog() as array class TDashFinCredit
+    local aAll    := creditCatalog() as array
+    local aActive := {} as array
+    local lCover  := !Empty(::jFields["amount"]) as logical
+    local nX      := 0 as numeric
+
+    for nX := 1 to Len(aAll)
+        if Left(aAll[nX][1], 10) <> "fin.cover_" .or. (lCover .and. (aAll[nX][1] <> "fin.cover_notice" .or. ::nNoticeDays > 0))
+            aAdd(aActive, aAll[nX])
+        endIf
+    next nX
+return aActive
+
+/*/{Protheus.doc} hasValue
+Diz se dá para calcular o cartão. Só a perda provável pode faltar: ela precisa de histórico de pagamento.
+@type method
+@author TDash
+@since 02/01/2027
+@param cId, character, id do indicador
+@return logical, .T. quando há valor
+/*/
+method hasValue(cId as character) as logical class TDashFinCredit
+    local lValue := .T. as logical
+
+    if cId == "fin.cover_loss"
+        ::loadCover()
+        lValue := ::lHistory
+    endIf
+return lValue
+
+/*/{Protheus.doc} kpiValue
+Valor de um cartão.
+@type method
+@author TDash
+@since 02/01/2027
+@param cId, character, id do indicador
+@return numeric, valor
+/*/
+method kpiValue(cId as character) as numeric class TDashFinCredit
+    local nValue   := 0 as numeric
+    local nCovered := 0 as numeric
+    local nTitles  := 0 as numeric
+    local nX       := 0 as numeric
+
+    if cId == "fin.credit_orders_blocked"
+        nValue := tdash.core.u_sumColumn(::blocked(), 5)
+    elseIf cId == "fin.cover_notice"
+        nValue := tdash.core.u_sumColumn(::noticeRows(), 7)
+    elseIf cId == "fin.credit_alerts" .or. cId == "fin.cover_expiring"
+        nValue := Len(::listRows(cId)["rows"])
+    elseIf Left(cId, 14) == "fin.credit_top"
+        ::load()
+        nX := 5
+        if Left(cId, 16) == "fin.credit_top10"
+            nX := 10
+        endIf
+        nValue := tdash.fin.u_topShare(tdash.fin.u_concentration(::aRows, Right(cId, 5) == "_root"), nX)
+    elseIf cId == "fin.credit_exposure"
+        ::load()
+        for nX := 1 to Len(::aRows)
+            nValue += ::aRows[nX]["exposure"]
+        next nX
+    else
+        ::loadCover()
+        for nX := 1 to Len(::aRows)
+            nTitles  += ::aRows[nX]["titles"]
+            nCovered += ::aRows[nX]["covered"]
+            if cId == "fin.cover_loss"
+                nValue += ::aRows[nX]["loss"]
+            endIf
+        next nX
+        do case
+            case cId == "fin.cover_covered"
+                nValue := nCovered
+            case cId == "fin.cover_uncovered"
+                nValue := nTitles - nCovered
+            case cId == "fin.cover_rate" .and. nTitles > 0
+                nValue := nCovered / nTitles * 100
+        endCase
+    endIf
+return nValue
+
+/*/{Protheus.doc} breakdown
+GET /tdash/v1/fin/breakdown/:id?top=10&dimension=
+fin.credit_concentration: exposição por cliente (dimension=customer) ou por raiz de CNPJ (root).
+fin.credit_orders_blocked: pedidos parados por motivo.
+fin.cover_aging: carteira descoberta (dimension=uncovered) ou coberta (covered), a vencer e por faixa de atraso.
+@type method
+@author TDash
+@since 02/01/2027
+@param cId, character, id do indicador
+@param oRequest, object, TDashRequest
+@param oHelper, object, TDashResponseHelper
+@return logical, sempre .T.
+/*/
+method breakdown(cId as character, oRequest as object, oHelper as object) as logical class TDashFinCredit
+    local jBody      := jsonObject():new() as json
+    local aDef       := tdash.core.u_findIndicator(::catalog(), cId, "breakdown") as array
+    local aItems     := {} as array
+    local aAllowed   := {} as array
+    local cDimension := Lower(AllTrim(oRequest:query("dimension"))) as character
+    local nTop       := 0 as numeric
+
+    if Len(aDef) == 0
+        ::notFound(cId, oHelper)
+        return .T.
+    endIf
+
+    nTop := tdash.core.u_parseInt(oRequest:query("top"), DEFAULT_TOP, 1, 50)
+    if nTop < 0
+        oHelper:badRequest("top deve estar entre 1 e 50.")
+        return .T.
+    endIf
+
+    if cId == "fin.credit_concentration"
+        aAllowed := { "customer", "root" }
+    elseIf cId == "fin.cover_aging"
+        aAllowed := { "uncovered", "covered" }
+    endIf
+    if Len(aAllowed) > 0
+        if Empty(cDimension)
+            cDimension := aAllowed[1]
+        endIf
+        if AScan(aAllowed, {|x| x == cDimension}) == 0
+            oHelper:badRequest("dimension inválida. Use " + aAllowed[1] + " ou " + aAllowed[2] + ".")
+            return .T.
+        endIf
+    endIf
+
+    TRY
+        do case
+            case cId == "fin.credit_concentration"
+                ::load()
+                aItems := tdash.core.u_topWithOthers(tdash.core.u_rowsToItems(tdash.fin.u_concentration(::aRows, cDimension == "root")), nTop, "Outros clientes")
+            case cId == "fin.credit_orders_blocked"
+                aItems := tdash.core.u_topWithOthers(tdash.core.u_rowsToItems(reasonRows(::blocked())), nTop, "Outros motivos")
+            case cId == "fin.cover_aging"
+                aItems := tdash.core.u_rowsToItems(::coverBuckets(cDimension == "covered"))
+        endCase
+
+        jBody["id"]          := aDef[1]
+        jBody["unit"]        := aDef[4]
+        jBody["items"]       := tdash.core.u_applyShares(aItems)
+        jBody["generatedAt"] := oHelper:timestamp()
+        jBody["ttl"]         := aDef[6]
+        oHelper:setCacheHeaders(aDef[6])
+        oRest:setResponse(oHelper:getResponse(jBody))
+    CATCH oError
+        oHelper:serverError("TDashFinCredit:breakdown", oError:description)
+    ENDTRY
+return .T.
+
+/*/{Protheus.doc} list
+GET /tdash/v1/fin/list/:id?page=1&pageSize=20
+@type method
+@author TDash
+@since 02/01/2027
+@param cId, character, id do indicador
+@param oRequest, object, TDashRequest
+@param oHelper, object, TDashResponseHelper
+@return logical, sempre .T.
+/*/
+method list(cId as character, oRequest as object, oHelper as object) as logical class TDashFinCredit
+    local jBody     as json
+    local jList     as json
+    local aDef      := tdash.core.u_findIndicator(::catalog(), cId, "list") as array
+    local aColumns  := {} as array
+    local aKeys     := {} as array
+    local nPage     := 0 as numeric
+    local nPageSize := 0 as numeric
+    local nX        := 0 as numeric
+
+    if Len(aDef) == 0
+        ::notFound(cId, oHelper)
+        return .T.
+    endIf
+
+    nPage     := tdash.core.u_parseInt(oRequest:query("page"), 1, 1, 100000)
+    nPageSize := tdash.core.u_parseInt(oRequest:query("pageSize"), DEFAULT_PAGE_SIZE, 1, 100)
+    if nPage < 0 .or. nPageSize < 0
+        oHelper:badRequest("page deve ser maior que zero e pageSize entre 1 e 100.")
+        return .T.
+    endIf
+
+    TRY
+        jList := ::listRows(cId)
+        for nX := 1 to Len(jList["columns"])
+            aAdd(aKeys, jList["columns"][nX][1])
+            aAdd(aColumns, tdash.core.u_jsonColumn(jList["columns"][nX][1], jList["columns"][nX][2], jList["columns"][nX][3]))
+        next nX
+
+        jBody := tdash.core.u_pageRows(jList["rows"], aKeys, nPage, nPageSize)
+        jBody["columns"] := aColumns
+        oHelper:setCacheHeaders(aDef[6])
+        oRest:setResponse(oHelper:getResponse(jBody))
+    CATCH oError
+        oHelper:serverError("TDashFinCredit:list", oError:description)
+    ENDTRY
+return .T.
+
+/*/{Protheus.doc} listRows
+Colunas e linhas já ordenadas de cada lista.
+@type method
+@author TDash
+@since 02/01/2027
+@param cId, character, id do indicador
+@return json, { columns: { { chave, rótulo, tipo }, ... }, rows: linhas na ordem das colunas }
+/*/
+method listRows(cId as character) as json class TDashFinCredit
+    local jList    := jsonObject():new() as json
+    local jRow     as json
+    local aColumns := {} as array
+    local aList    := {} as array
+    local aSource  := {} as array
+    local xUsage
+    local xLoss
+    local cStatus  := "" as character
+    local cLimit   := DToS(DaySum(::dToday, EXPIRING_DAYS)) as character
+    local nX       := 0 as numeric
+
+    do case
+        case cId == "fin.credit_exposure" .or. cId == "fin.credit_alerts"
+            ::load()
+            aColumns := { { "document", "Código", "text" }, { "party", "Cliente", "text" }, { "status", "Situação", "text" },;
+                { "exposure", "Exposição", "BRL" }, { "limit", "Limite", "BRL" }, { "usage", "Uso do limite", "PCT" },;
+                { "limitDue", "Validade do limite", "date" }, { "titles", "Títulos em aberto", "BRL" }, { "orders", "Pedidos em carteira", "BRL" } }
+            for nX := 1 to Len(::aRows)
+                jRow := ::aRows[nX]
+                if jRow["exposure"] > 0 .and. (cId == "fin.credit_exposure" .or. tdash.fin.u_isCreditAlert(jRow["status"]))
+                    xUsage := Nil
+                    if jRow["limit"] > 0
+                        xUsage := jRow["usage"]
+                    endIf
+                    aAdd(aList, { jRow["key"], jRow["name"], tdash.fin.u_creditStatusLabel(jRow["status"]), jRow["exposure"], Round(jRow["limit"], 2),;
+                        xUsage, isoDate(jRow["limitDue"]), jRow["titles"], jRow["orders"] })
+                endIf
+            next nX
+            tdash.core.u_sortByImpact(aList, 4)
+
+        case cId == "fin.credit_orders_blocked"
+            aColumns := { { "document", "Pedido", "text" }, { "party", "Cliente", "text" }, { "reason", "Motivo", "text" },;
+                { "released", "Liberado em", "date" }, { "balance", "Valor parado", "BRL" } }
+            aSource := ::blocked()
+            for nX := 1 to Len(aSource)
+                aAdd(aList, { "Pedido " + aSource[nX][1], aSource[nX][2], tdash.fin.u_creditBlockLabel(aSource[nX][3]), isoDate(aSource[nX][4]), Round(aSource[nX][5], 2) })
+            next nX
+
+        case cId == "fin.cover_uncovered"
+            ::loadCover()
+            aColumns := { { "document", "Código", "text" }, { "party", "Cliente", "text" }, { "status", "Cobertura", "text" },;
+                { "uncovered", "Descoberto", "BRL" }, { "covered", "Coberto", "BRL" }, { "balance", "Títulos em aberto", "BRL" },;
+                { "loss", "Perda provável", "BRL" } }
+            for nX := 1 to Len(::aRows)
+                jRow := ::aRows[nX]
+                if jRow["titles"] - jRow["covered"] >= 0.01
+                    cStatus := "Cobertura parcial"
+                    if jRow["coverAmount"] <= 0
+                        cStatus := "Sem cobertura"
+                    elseIf !tdash.fin.u_isCovered(jRow["coverAmount"], jRow["coverDue"], DToS(::dToday))
+                        cStatus := "Cobertura vencida"
+                    endIf
+                    xLoss := Nil
+                    if ::lHistory
+                        xLoss := Round(jRow["loss"], 2)
+                    endIf
+                    aAdd(aList, { jRow["key"], jRow["name"], cStatus, Round(jRow["titles"] - jRow["covered"], 2), Round(jRow["covered"], 2), jRow["titles"], xLoss })
+                endIf
+            next nX
+            tdash.core.u_sortByImpact(aList, 4)
+
+        case cId == "fin.cover_expiring"
+            ::load()
+            aColumns := { { "document", "Código", "text" }, { "party", "Cliente", "text" }, { "status", "Situação", "text" },;
+                { "coverDue", "Vencimento", "date" }, { "coverAmount", "Cobertura", "BRL" }, { "balance", "Títulos em aberto", "BRL" },;
+                { "orders", "Pedidos em carteira", "BRL" } }
+            for nX := 1 to Len(::aRows)
+                jRow := ::aRows[nX]
+                if jRow["exposure"] > 0 .and. jRow["coverAmount"] > 0 .and. !Empty(jRow["coverDue"]) .and. jRow["coverDue"] <= cLimit
+                    cStatus := "A vencer"
+                    if jRow["coverDue"] < DToS(::dToday)
+                        cStatus := "Vencida"
+                    endIf
+                    aAdd(aList, { jRow["key"], jRow["name"], cStatus, isoDate(jRow["coverDue"]), Round(jRow["coverAmount"], 2), jRow["titles"], jRow["orders"] })
+                endIf
+            next nX
+            aSort(aList, , , {|a, b| a[4] + a[1] < b[4] + b[1]})
+
+        case cId == "fin.cover_notice"
+            aColumns := { { "document", "Título", "text" }, { "party", "Cliente", "text" }, { "dueDate", "Vencimento", "date" },;
+                { "daysLate", "Atraso", "DAYS" }, { "noticeDue", "Avisar até", "date" }, { "daysLeft", "Faltam", "DAYS" }, { "balance", "Saldo", "BRL" } }
+            aList := ::noticeRows()
+    endCase
+
+    jList["columns"] := aColumns
+    jList["rows"]    := aList
+return jList
+
+/*/{Protheus.doc} noticeRows
+Títulos vencidos de clientes com cobertura cujo prazo de aviso à seguradora termina em até NOTICE_WINDOW dias. A cobertura
+precisa valer na emissão do título; não importa se venceu depois. O TDash não sabe o que já foi avisado, então os de
+prazo encerrado ficam fora.
+@type method
+@author TDash
+@since 02/01/2027
+@return array, { { título, cliente, vencimento, atraso, avisar até, dias que faltam, saldo }, ... }, do prazo mais curto
+        para o mais longo
+/*/
+method noticeRows() as array class TDashFinCredit
+    local aSource := {} as array
+    local aNotice := {} as array
+    local jIndex  := jsonObject():new() as json
+    local jRow    as json
+    local cKey    := "" as character
+    local dDue    as date
+    local dLast   := DaySub(::dToday, 1) as date
+    local nX      := 0 as numeric
+
+    ::load()
+    for nX := 1 to Len(::aRows)
+        jIndex["K" + ::aRows[nX]["key"]] := nX
+    next nX
+
+    // Só vencidos: com prazo menor que a janela, o último vencimento possível é ontem
+    if ::nNoticeDays > NOTICE_WINDOW
+        dLast := DaySub(::dToday, ::nNoticeDays - NOTICE_WINDOW)
+    endIf
+    aSource := ::oRepo:overdueBetween(DaySub(::dToday, ::nNoticeDays), dLast)
+    for nX := 1 to Len(aSource)
+        cKey := "K" + tdash.fin.u_creditKey(aSource[nX][1], aSource[nX][2], ::cMode)
+        if jIndex:hasProperty(cKey)
+            jRow := ::aRows[jIndex[cKey]]
+            if tdash.fin.u_isCovered(jRow["coverAmount"], jRow["coverDue"], aSource[nX][4])
+                dDue := SToD(aSource[nX][5])
+                aAdd(aNotice, { aSource[nX][3], jRow["name"], isoDate(aSource[nX][5]), tdash.core.u_daysBetween(dDue, ::dToday),;
+                    isoDate(DToS(DaySum(dDue, ::nNoticeDays))), tdash.core.u_daysBetween(::dToday, DaySum(dDue, ::nNoticeDays)), Round(aSource[nX][6], 2) })
+            endIf
+        endIf
+    next nX
+return aNotice
+
+/*/{Protheus.doc} blocked
+Pedidos parados por crédito, consultados uma vez por requisição.
+@type method
+@author TDash
+@since 02/01/2027
+@return array, retorno de TDashFinCreditRepository:blockedOrders
+/*/
+method blocked() as array class TDashFinCredit
+    if !::lBlocked
+        ::aBlocked := ::oRepo:blockedOrders()
+        ::lBlocked := .T.
+    endIf
+return ::aBlocked
+
+/*/{Protheus.doc} load
+Consulta títulos, pedidos e cadastro e monta uma linha por cliente, uma vez por requisição.
+@type method
+@author TDash
+@since 02/01/2027
+/*/
+method load() class TDashFinCredit
+    if !::lLoaded
+        ::aTitles := ::oRepo:receivables()
+        ::aRows   := tdash.fin.u_creditCustomers(::aTitles, ::oRepo:pendingOrders(), ::oRepo:customers(::jFields), ::cMode, ::dToday)
+        ::lLoaded := .T.
+    endIf
+return
+
+/*/{Protheus.doc} loadCover
+Distribui a cobertura de cada cliente pelos títulos e calcula a perda provável da parte descoberta. Cada linha de aRows
+recebe parts (retorno de u_coverTitles), covered e loss.
+@type method
+@author TDash
+@since 02/01/2027
+/*/
+method loadCover() class TDashFinCredit
+    local jIndex  := jsonObject():new() as json
+    local jRow    as json
+    local aByRow  := {} as array
+    local aParts  := {} as array
+    local nAmount := 0 as numeric
+    local nLoss   := 0 as numeric
+    local nX      := 0 as numeric
+    local nY      := 0 as numeric
+
+    if ::lCovered
+        return
+    endIf
+
+    ::load()
+    ::oForecast := TDashFinForecast():new(::oFin, ::dToday)
+    ::lHistory  := ::oForecast:loadReceivables()
+
+    for nX := 1 to Len(::aRows)
+        jIndex["K" + ::aRows[nX]["key"]] := nX
+        aAdd(aByRow, {})
+    next nX
+    for nX := 1 to Len(::aTitles)
+        // u_creditCustomers criou uma linha para todo cliente com título
+        nY := jIndex["K" + tdash.fin.u_creditKey(::aTitles[nX][1], ::aTitles[nX][2], ::cMode)]
+        aAdd(aByRow[nY], { ::aTitles[nX][3], ::aTitles[nX][4] })
+    next nX
+
+    for nX := 1 to Len(::aRows)
+        jRow    := ::aRows[nX]
+        nAmount := 0
+        if tdash.fin.u_isCovered(jRow["coverAmount"], jRow["coverDue"], DToS(::dToday))
+            nAmount := jRow["coverAmount"]
+        endIf
+
+        aParts := tdash.fin.u_coverTitles(aByRow[nX], nAmount, jRow["coverPercent"])
+        nLoss  := 0
+        if ::lHistory
+            for nY := 1 to Len(aParts)
+                nLoss += (aParts[nY][2] - aParts[nY][3]) * ::oForecast:lossChance(jRow["code"], aParts[nY][1])
+            next nY
+        endIf
+        jRow["parts"]   := aParts
+        jRow["covered"] := tdash.core.u_sumColumn(aParts, 3)
+        jRow["loss"]    := nLoss
+    next nX
+    ::lCovered := .T.
+return
+
+/*/{Protheus.doc} coverBuckets
+Carteira coberta ou descoberta, a vencer e por faixa de atraso.
+@type method
+@author TDash
+@since 02/01/2027
+@param lCoveredPart, logical, .T. para a parte coberta; .F. para a descoberta
+@return array, { { chave, rótulo, valor }, ... }
+/*/
+method coverBuckets(lCoveredPart as logical) as array class TDashFinCredit
+    local aBuckets := tdash.fin.u_dueBuckets() as array
+    local aParts   := {} as array
+    local nX       := 0 as numeric
+    local nY       := 0 as numeric
+    local nPos     := 0 as numeric
+
+    ::loadCover()
+    for nX := 1 to Len(::aRows)
+        aParts := ::aRows[nX]["parts"]
+        for nY := 1 to Len(aParts)
+            nPos := tdash.fin.u_dueBucket(aParts[nY][1], ::dToday)
+            if lCoveredPart
+                aBuckets[nPos][3] += aParts[nY][3]
+            else
+                aBuckets[nPos][3] += aParts[nY][2] - aParts[nY][3]
+            endIf
+        next nY
+    next nX
+return aBuckets
+
+/*/{Protheus.doc} notFound
+404 do indicador que não existe neste ambiente ou, com parâmetro de cobertura errado, 422 com o que corrigir.
+@type method
+@author TDash
+@since 02/01/2027
+@param cId, character, id pedido
+@param oHelper, object, TDashResponseHelper
+/*/
+method notFound(cId as character, oHelper as object) class TDashFinCredit
+    if Left(cId, 10) == "fin.cover_" .and. !Empty(::cCoverError)
+        oRest:setStatusCode(422)
+        oRest:setResponse(oHelper:getErrorResponse("TDASH-422-COVER", ::cCoverError, "Ajuste o parâmetro no Configurador ou deixe MV_TDCOBVL vazio para não usar a cobertura."))
+    else
+        oHelper:notFound(cId, "fin")
+    endIf
+return
+
+/*/{Protheus.doc} reasonRows
+Soma os pedidos parados por motivo.
+@type static function
+@author TDash
+@since 02/01/2027
+@param aBlocked, array, retorno de TDashFinCreditRepository:blockedOrders
+@return array, { { código, motivo, valor }, ... }
+/*/
+static function reasonRows(aBlocked as array) as array
+    local aReasons := {} as array
+    local cReason  := "" as character
+    local nX       := 0 as numeric
+    local nPos     := 0 as numeric
+
+    for nX := 1 to Len(aBlocked)
+        cReason := aBlocked[nX][3]
+        nPos    := AScan(aReasons, {|x| x[1] == cReason})
+        if nPos == 0
+            aAdd(aReasons, { cReason, tdash.fin.u_creditBlockLabel(cReason), 0 })
+            nPos := Len(aReasons)
+        endIf
+        aReasons[nPos][3] += aBlocked[nX][5]
+    next nX
+return aReasons
+
+/*/{Protheus.doc} isoDate
+Data AAAAMMDD em AAAA-MM-DD; vazia vira nula (o app mostra um traço).
+@type static function
+@author TDash
+@since 02/01/2027
+@param cDate, character, data AAAAMMDD
+@return variant, data AAAA-MM-DD ou Nil
+/*/
+static function isoDate(cDate as character)
+    local xIso := Nil
+
+    if !Empty(cDate)
+        xIso := Transform(cDate, "@R 9999-99-99")
+    endIf
+return xIso
+
+/*/{Protheus.doc} u_isCreditId
+Diz se o indicador é do painel de crédito e cobertura (atendido por TDashFinCredit).
+@type user function
+@author TDash
+@since 02/01/2027
+@param cId, character, id do indicador
+@return logical, .T. para fin.credit_* e fin.cover_*
+/*/
+User Function isCreditId(cId as character) as logical
+return Left(AllTrim(cId), 11) == "fin.credit_" .or. Left(AllTrim(cId), 10) == "fin.cover_"
+
+/*/{Protheus.doc} u_creditCatalog
+Todos os indicadores de crédito e cobertura, mesmo os que o ambiente não configurou.
+@type user function
+@author TDash
+@since 02/01/2027
+@return array, indicadores { id, tipos, título, unidade, sentido, ttl }
+/*/
+User Function creditCatalog() as array
+return creditCatalog()
+
+/*/{Protheus.doc} creditCatalog
+Catálogo de crédito e cobertura: { id, tipos, título, unidade, sentido, ttl }.
+@type static function
+@author TDash
+@since 02/01/2027
+@return array, indicadores
+/*/
+static function creditCatalog() as array
+return {;
+    { "fin.credit_exposure",       { "kpi", "list" },              "Exposição de crédito",              "BRL",   "neutral",      TTL_TAT },;
+    { "fin.credit_alerts",         { "kpi", "list" },              "Limites em alerta",                 "COUNT", "down_is_good", TTL_TAT },;
+    { "fin.credit_top5",           { "kpi" },                      "Peso dos 5 maiores clientes",       "PCT",   "down_is_good", TTL_TAT },;
+    { "fin.credit_top10",          { "kpi" },                      "Peso dos 10 maiores clientes",      "PCT",   "down_is_good", TTL_TAT },;
+    { "fin.credit_top5_root",      { "kpi" },                      "Peso dos 5 maiores CNPJs raiz",     "PCT",   "down_is_good", TTL_TAT },;
+    { "fin.credit_top10_root",     { "kpi" },                      "Peso dos 10 maiores CNPJs raiz",    "PCT",   "down_is_good", TTL_TAT },;
+    { "fin.credit_concentration",  { "breakdown" },                "Maiores exposições",                "BRL",   "neutral",      TTL_TAT },;
+    { "fin.credit_orders_blocked", { "kpi", "breakdown", "list" }, "Pedidos parados por crédito",       "BRL",   "down_is_good", TTL_TAT },;
+    { "fin.cover_covered",         { "kpi" },                      "Carteira coberta",                  "BRL",   "up_is_good",   TTL_TAT },;
+    { "fin.cover_uncovered",       { "kpi", "list" },              "Carteira descoberta",               "BRL",   "down_is_good", TTL_TAT },;
+    { "fin.cover_rate",            { "kpi" },                      "Percentual coberto",                "PCT",   "up_is_good",   TTL_TAT },;
+    { "fin.cover_loss",            { "kpi" },                      "Perda provável sem cobertura",      "BRL",   "down_is_good", TTL_TAT },;
+    { "fin.cover_aging",           { "breakdown" },                "Carteira por cobertura e atraso",   "BRL",   "neutral",      TTL_TAT },;
+    { "fin.cover_notice",          { "kpi", "list" },              "Avisar a seguradora",               "BRL",   "down_is_good", TTL_TAT },;
+    { "fin.cover_expiring",        { "kpi", "list" },              "Coberturas vencidas ou a vencer",   "COUNT", "down_is_good", TTL_TAT } }

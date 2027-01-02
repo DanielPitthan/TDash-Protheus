@@ -16,9 +16,10 @@ Validade: 5 min (`TTL_OP`), 30 min (`TTL_TAT`), 12 h (`TTL_EST`).
 ## Financeiro — `FIN`
 
 - **Rotas:** `/tdash/v1/fin/...`, com `x-erp-module: FIN`.
-- **Abas no app:** Receber · Pagar · Caixa.
+- **Abas no app:** Receber · Pagar · Caixa · Crédito.
 - **Fontes:** `src/fin/tdash.fin.api.tlpp`, `src/fin/tdash.fin.repository.tlpp`; posição do cliente e do fornecedor em
-  `src/fin/tdash.fin.party.api.tlpp`, `src/fin/tdash.fin.party.repository.tlpp` e `src/fin/tdash.fin.party.rules.tlpp`.
+  `src/fin/tdash.fin.party.api.tlpp`, `src/fin/tdash.fin.party.repository.tlpp` e `src/fin/tdash.fin.party.rules.tlpp`; crédito e cobertura em
+  `src/fin/tdash.fin.credit.api.tlpp`, `src/fin/tdash.fin.credit.repository.tlpp` e `src/fin/tdash.fin.credit.rules.tlpp`.
 
 ### Catálogo
 
@@ -45,6 +46,26 @@ Validade: 5 min (`TTL_OP`), 30 min (`TTL_TAT`), 12 h (`TTL_EST`).
 | `fin.cash_by_bank` | breakdown | Resultado do caixa por conta | `BRL` | `up_is_good` | 30 min |
 | `fin.overdue_receivables` | list | Títulos a receber vencidos | `BRL` | `down_is_good` | 5 min |
 | `fin.overdue_payables` | list | Títulos a pagar vencidos | `BRL` | `down_is_good` | 5 min |
+| `fin.credit_exposure` | kpi, list | Exposição de crédito | `BRL` | `neutral` | 30 min |
+| `fin.credit_alerts` | kpi, list | Limites em alerta | `COUNT` | `down_is_good` | 30 min |
+| `fin.credit_top5` | kpi | Peso dos 5 maiores clientes | `PCT` | `down_is_good` | 30 min |
+| `fin.credit_top10` | kpi | Peso dos 10 maiores clientes | `PCT` | `down_is_good` | 30 min |
+| `fin.credit_top5_root` | kpi | Peso dos 5 maiores CNPJs raiz | `PCT` | `down_is_good` | 30 min |
+| `fin.credit_top10_root` | kpi | Peso dos 10 maiores CNPJs raiz | `PCT` | `down_is_good` | 30 min |
+| `fin.credit_concentration` | breakdown (`customer`, `root`) | Maiores exposições | `BRL` | `neutral` | 30 min |
+| `fin.credit_orders_blocked` | kpi, breakdown, list | Pedidos parados por crédito | `BRL` | `down_is_good` | 30 min |
+| `fin.cover_covered` | kpi | Carteira coberta | `BRL` | `up_is_good` | 30 min |
+| `fin.cover_uncovered` | kpi, list | Carteira descoberta | `BRL` | `down_is_good` | 30 min |
+| `fin.cover_rate` | kpi | Percentual coberto | `PCT` | `up_is_good` | 30 min |
+| `fin.cover_loss` | kpi | Perda provável sem cobertura | `BRL` | `down_is_good` | 30 min |
+| `fin.cover_aging` | breakdown (`uncovered`, `covered`) | Carteira por cobertura e atraso | `BRL` | `neutral` | 30 min |
+| `fin.cover_notice` | kpi, list | Avisar a seguradora | `BRL` | `down_is_good` | 30 min |
+| `fin.cover_expiring` | kpi, list | Coberturas vencidas ou a vencer | `COUNT` | `down_is_good` | 30 min |
+
+Os `fin.cover_*` só existem com `MV_TDCOBVL` preenchido, e `fin.cover_notice` também exige `MV_TDCOBAV`. Sem eles, o id
+fica fora do catálogo e dos cartões; se nenhum id pedido existir, a resposta é `404`. Sem `MV_TDCOBDT`, a cobertura não
+vence e `fin.cover_expiring` fica zerado. Parâmetro que aponta para um campo que não existe na SA1, ou de outro tipo,
+responde `422` com o nome do parâmetro.
 
 **O que a tela chama**
 
@@ -61,6 +82,12 @@ Validade: 5 min (`TTL_OP`), 30 min (`TTL_TAT`), 12 h (`TTL_EST`).
   - série `fin.cashflow_projection`, sem datas: a API usa de hoje até hoje + 30 dias;
   - série `fin.cashflow_probable`, sem datas. API sem ela responde `404` e o app não mostra o quadro;
   - série `fin.cash_realized` no período, com a granularidade da escolha.
+- **Crédito** (posição de hoje, `compare=none`):
+  - `kpis` de `fin.credit_*` numa chamada e de `fin.cover_*` em outra, para um parâmetro de cobertura errado não esconder
+    os limites. Com `404`, o app esconde a parte que faltou;
+  - `breakdown`: `fin.credit_concentration` (`dimension` da escolha), `fin.credit_orders_blocked` e `fin.cover_aging`
+    (`dimension` da escolha);
+  - as listas dos cartões.
 
 **Onde fica cada regra**
 
@@ -73,6 +100,10 @@ Validade: 5 min (`TTL_OP`), 30 min (`TTL_TAT`), 12 h (`TTL_EST`).
 | Saldo bancário (contas do fluxo de caixa, moeda 1, não bloqueadas) | `TDashFinRepository:bankBalances` |
 | Fluxo de caixa provável e risco de atraso (histórico, curva de pagamento, distribuição) | `TDashFinForecast` (`tdash.fin.forecast.tlpp`) |
 | Caixa realizado (mesmos filtros do FINR620) | `TDashFinRepository:cashWhere` e `motivesWithoutBank` |
+| Exposição, limite por loja ou cliente e situação do limite | `u_creditCustomers` e `u_creditStatus` (`tdash.fin.credit.rules.tlpp`) |
+| Pedidos em carteira e pedidos parados (`C9_BLCRED`) | `TDashFinCreditRepository:pendingOrders` e `blockedOrders`; motivos em `u_creditBlockLabel` |
+| Divisão dos títulos pela cobertura | `u_coverTitles` e `u_isCovered` |
+| Perda provável | `TDashFinForecast:lossChance`, sobre a parte descoberta |
 
 ### Métodos da API (`TDashFinApi` e funções do fonte)
 

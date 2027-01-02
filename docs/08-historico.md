@@ -9,6 +9,7 @@ está no [catálogo de indicadores](10-catalogo-de-indicadores.md).
 |---|---|---|
 | Núcleo, COM, PCP, GPE, FAT | **Valores fora do padrão**: preço de compra (`com.price_anomalies`), perda (`pcp.loss_anomalies`), hora extra por centro de custo (`gpe.overtime_anomalies`) e devolução por cliente (`fat.return_anomalies`), cada um comparado com o próprio histórico | `core/tdash.core.outlier`, `com/tdash.com.anomaly`, `pcp/tdash.pcp.anomaly`, `gpe/tdash.gpe.anomaly`, `fat/tdash.fat.customers` (novos); APIs e repositórios dos quatro módulos; testes `tests/core/test_tdash_core_outlier`, `tests/com/test_tdash_com_anomaly`, `tests/pcp/test_tdash_pcp_anomaly`, `tests/gpe/test_tdash_gpe_anomaly`, `tests/fat/test_tdash_fat_customers` |
 | FAT | **Clientes que estão parando de comprar** (`fat.quiet_customers`): tempo sem compra contra o ritmo de cada cliente | `fat/tdash.fat.customers` (novo), `fat/tdash.fat.repository`, `fat/tdash.fat.api`; teste `tests/fat/test_tdash_fat_customers` |
+| FIN | **Crédito e cobertura** (`fin.credit_*` e `fin.cover_*`): exposição contra o limite, limites em alerta, concentração por cliente e raiz do CNPJ, pedidos parados por crédito, carteira coberta e descoberta, perda provável, aviso à seguradora e coberturas vencendo (`MV_TDCOBVL`, `MV_TDCOBDT`, `MV_TDCOBPC`, `MV_TDCOBAV`) | `fin/tdash.fin.credit.api`, `.credit.repository`, `.credit.rules` (novos), `fin/tdash.fin.api`, `fin/tdash.fin.forecast`; teste `tests/fin/test_tdash_fin_credit` |
 
 ## 2027-01-01
 
