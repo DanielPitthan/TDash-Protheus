@@ -7,6 +7,9 @@
 #define TTL_TAT 1800
 #define TTL_EST 43200
 
+// Perdas fora do padrão: 30 dias avaliados e 12 janelas de 30 dias de histórico
+#define LOSS_DAYS 390
+
 #define DEFAULT_TOP       10
 #define DEFAULT_PAGE_SIZE 20
 
@@ -116,7 +119,7 @@ method getKpis() class TDashPcpApi
         for nX := 1 to Len(aIds)
             aDef     := tdash.core.u_findIndicator(pcpCatalog(), aIds[nX], "kpi")
             nValue   := ::kpiValue(aDef[1], oPeriod:dFrom, oPeriod:dTo)
-            lCompare := oPeriod:hasCompare() .and. aDef[1] <> "pcp.po_open" .and. aDef[1] <> "pcp.po_late"
+            lCompare := oPeriod:hasCompare() .and. aDef[1] <> "pcp.po_open" .and. aDef[1] <> "pcp.po_late" .and. aDef[1] <> "pcp.loss_anomalies"
             // O plano do período em andamento inclui entregas futuras: não se compara com um plano já encerrado
             if aDef[1] == "pcp.plan_attainment" .and. oPeriod:isRunning()
                 lCompare := .F.
@@ -371,9 +374,18 @@ method getList() class TDashPcpApi
         return .T.
     endIf
 
-    aAdd(aColumns, tdash.core.u_jsonColumn("document", "Ordem de produção", "text"))
-    aAdd(aColumns, tdash.core.u_jsonColumn("party", "Produto", "text"))
-    aAdd(aColumns, tdash.core.u_jsonColumn("product", "Código", "text"))
+    if cId == "pcp.loss_anomalies"
+        aAdd(aColumns, tdash.core.u_jsonColumn("document", "Código", "text"))
+        aAdd(aColumns, tdash.core.u_jsonColumn("party", "Produto", "text"))
+        aAdd(aColumns, tdash.core.u_jsonColumn("rate", "Perda em 30 dias", "PCT"))
+        aAdd(aColumns, tdash.core.u_jsonColumn("usual", "Perda habitual", "PCT"))
+        aAdd(aColumns, tdash.core.u_jsonColumn("lost", "Quantidade perdida", "QTY"))
+        aAdd(aColumns, tdash.core.u_jsonColumn("excess", "Acima do habitual", "QTY"))
+    else
+        aAdd(aColumns, tdash.core.u_jsonColumn("document", "Ordem de produção", "text"))
+        aAdd(aColumns, tdash.core.u_jsonColumn("party", "Produto", "text"))
+        aAdd(aColumns, tdash.core.u_jsonColumn("product", "Código", "text"))
+    endIf
     if cId == "pcp.material_orders"
         aAdd(aColumns, tdash.core.u_jsonColumn("closedAt", "Encerrada em", "date"))
         aAdd(aColumns, tdash.core.u_jsonColumn("reserved", "Empenhado", "QTY"))
@@ -382,7 +394,7 @@ method getList() class TDashPcpApi
         aAdd(aColumns, tdash.core.u_jsonColumn("loss", "Perda de material", "QTY"))
         aAdd(aColumns, tdash.core.u_jsonColumn("lossRate", "Perda (% do consumido)", "PCT"))
         aAdd(aColumns, tdash.core.u_jsonColumn("returned", "Devolvido ao estoque", "QTY"))
-    else
+    elseIf cId == "pcp.po_late"
         aAdd(aColumns, tdash.core.u_jsonColumn("dueDate", "Entrega prevista", "date"))
         aAdd(aColumns, tdash.core.u_jsonColumn("quantity", "Planejada", "QTY"))
         aAdd(aColumns, tdash.core.u_jsonColumn("produced", "Produzida", "QTY"))
@@ -391,6 +403,8 @@ method getList() class TDashPcpApi
     TRY
         if cId == "pcp.material_orders"
             jBody := materialPage(::materials(oPeriod:dFrom, oPeriod:dTo), nPage, nPageSize)
+        elseIf cId == "pcp.loss_anomalies"
+            jBody := tdash.core.u_pageRows(lossRows(oRepo, Date()), { "document", "party", "rate", "usual", "deviation", "lost", "excess" }, nPage, nPageSize)
         else
             jBody := oRepo:lateOrderItems(Date(), nPage, nPageSize)
         endIf
@@ -435,6 +449,8 @@ method kpiValue(cId as character, dFrom as date, dTo as date) as numeric class T
             if aTotals[1] + aTotals[2] > 0
                 nValue := (aTotals[2] / (aTotals[1] + aTotals[2])) * 100
             endIf
+        case cId == "pcp.loss_anomalies"
+            nValue := Len(lossRows(oRepo, Date()))
         case cId == "pcp.hours"
             nValue := Round(tdash.core.u_sumColumn(oRepo:timeEntries(dFrom, dTo), 5), 2)
         otherwise // pcp.material_*
@@ -462,6 +478,18 @@ method materials(dFrom as date, dTo as date) as array class TDashPcpApi
         ::cMaterialKey := cKey
     endIf
 return ::aMaterial
+
+/*/{Protheus.doc} lossRows
+Produtos com perda acima do padrão nos últimos 30 dias.
+@type static function
+@author TDash
+@since 02/01/2027
+@param oRepo, object, TDashPcpRepository
+@param dToday, date, hoje
+@return array, linhas de tdash.pcp.u_lossAnomalies
+/*/
+static function lossRows(oRepo as object, dToday as date) as array
+return tdash.pcp.u_lossAnomalies(oRepo:productLosses(DaySub(dToday, LOSS_DAYS - 1), dToday), dToday)
 
 /*/{Protheus.doc} materialValue
 Valor de um cartão de matéria-prima a partir dos totais.
@@ -639,6 +667,7 @@ return {;
     { "pcp.plan_attainment",            { "kpi" },           "Atingimento do plano",            "PCT",   "up_is_good",   TTL_TAT },;
     { "pcp.production_daily",           { "series" },        "Produção",                        "QTY",   "up_is_good",   TTL_OP  },;
     { "pcp.losses",                     { "kpi", "series" }, "Perdas na produção",              "PCT",   "down_is_good", TTL_TAT },;
+    { "pcp.loss_anomalies",             { "kpi", "list" },   "Perdas fora do padrão",           "COUNT", "down_is_good", TTL_TAT },;
     { "pcp.hours_by_resource",          { "breakdown" },     "Horas por recurso",               "HOURS", "neutral",      TTL_EST },;
     { "pcp.hours",                      { "kpi", "series" }, "Horas apontadas",                 "HOURS", "neutral",      TTL_TAT },;
     { "pcp.productivity",               { "breakdown" },     "Produção por hora",               "PER_HOUR", "up_is_good",   TTL_TAT },;

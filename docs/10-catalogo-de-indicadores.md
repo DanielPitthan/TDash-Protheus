@@ -169,6 +169,7 @@ valor das mercadorias (`D1_TOTAL`). Pedido em aberto = saldo `C7_QUANT − C7_QU
 | `com.po_late` | kpi + list | Igual, com `C7_DATPRF` preenchida e anterior a hoje | C7_DATPRF | op | - |
 | `com.po_awaiting_approval` | kpi + list | Igual, com `C7_CONAPRO = 'B'` (bloqueado aguardando aprovação) | C7_CONAPRO | op | - |
 | `com.pr_pending` | kpi + list | Quantidade de itens de solicitação com saldo (`C1_QUANT > C1_QUJE`), sem resíduo (`C1_RESIDUO <> 'S'`) e sem pedido (`C1_PEDIDO = ' '`) | C1_QUANT, C1_QUJE, C1_RESIDUO, C1_PEDIDO, C1_EMISSAO, C1_SOLICIT | op | - |
+| `com.price_anomalies` | kpi + list | Notas dos últimos 30 dias com preço unitário (`D1_TOTAL ÷ D1_QUANT`) fora do padrão do produto, para cima ou para baixo (ver "Valores fora do padrão") | D1_TOTAL, D1_QUANT, D1_DTDIGIT, D1_COD | tat | - |
 | `com.trace_requested` | kpi | Σ quantidade solicitada (`C1_QUANT`) × preço médio do pedido, dos itens de solicitação emitidos no período (`C1_EMISSAO`, sem resíduo eliminado) que já viraram pedido. A solicitação não tem preço (`C1_VUNIT` zerado na base do cliente), por isso vale o preço do pedido. Aceita comparação | C1_QUANT, C1_EMISSAO, C1_RESIDUO, C7_NUMSC, C7_ITEMSC, C7_PRODUTO, C7_QUANT, C7_PRECO | tat | = |
 | `com.trace_ordered` | kpi | Σ `C7_QUANT` × `C7_PRECO` × fator de moeda dos itens de pedido ligados a essas solicitações | C7_QUANT, C7_PRECO, C7_MOEDA, C7_TXMOEDA | tat | = |
 | `com.trace_delivered` | kpi | Σ `D1_TOTAL` das notas de entrada normais (`D1_TIPO = 'N'`) ligadas a esses itens de pedido (`D1_PEDIDO`, `D1_ITEMPC`, `D1_COD`, `D1_FORNECE`, `D1_LOJA`) | D1_TOTAL, D1_TIPO, D1_PEDIDO, D1_ITEMPC, D1_COD, D1_FORNECE, D1_LOJA | tat | = |
@@ -202,6 +203,8 @@ valor bruto (`D2_VALBRUT`). Devoluções = notas de entrada tipo D pelo valor br
 | `fat.returns` | kpi | Σ (`D1_TOTAL + D1_VALIPI + D1_ICMSRET`) de `D1_TIPO = 'D'` por `D1_DTDIGIT` | D1_TIPO, D1_TOTAL, D1_VALIPI, D1_ICMSRET, D1_DTDIGIT | tat | - |
 | `fat.target_attainment` | kpi | Faturamento ÷ meta (Σ `CT_VALOR` com `CT_DATA` no período) × 100; sem meta, o título avisa "sem meta no período" | CT_DATA, CT_VALOR | tat | + |
 | `fat.backlog` | kpi + list | Carteira: Σ (`C6_QTDVEN − C6_QTDEMP − C6_QTDENT`) × `C6_PRCVEN` dos itens em aberto (regra abaixo); lista pela data de entrega | C6_QTDVEN, C6_QTDENT, C6_QTDEMP, C6_PRCVEN, C6_BLQ, C6_ENTREG, C6_CLI, C6_LOJA | op | + |
+| `fat.return_anomalies` | kpi + list | Clientes com devoluções dos últimos 30 dias acima do próprio padrão (ver "Valores fora do padrão") | D1_TIPO, D1_TOTAL, D1_VALIPI, D1_ICMSRET, D2_VALBRUT | tat | - |
+| `fat.quiet_customers` | kpi + list | Clientes que estão parando de comprar: sem compra há mais tempo que o ritmo deles (ver abaixo) | D2_CLIENTE, D2_LOJA, D2_EMISSAO, D2_VALBRUT | tat | - |
 | `fat.top_customers` | breakdown | Faturamento por cliente, top N + "Outros" | D2_CLIENTE, D2_LOJA, A1_NOME | tat | = |
 | `fat.top_products` | breakdown | Faturamento por produto, top N + "Outros" | D2_COD, B1_DESC | tat | = |
 | `fat.by_seller` | breakdown | Faturamento por `F2_VEND1` (vendedor 1 da nota) | F2_VEND1, A3_NOME | tat | = |
@@ -225,6 +228,16 @@ valor bruto (`D2_VALBRUT`). Devoluções = notas de entrada tipo D pelo valor br
   a chance é a proporção deles que levaria à meta (SCT).
 - Com menos de 6 meses conferidos (9 fechados), não prevê e devolve aviso.
 - Limites: não usa a carteira de pedidos nem sazonalidade (dezembro, safra); mudança brusca demora a aparecer.
+
+**Clientes que estão parando de comprar** (sempre posição de hoje):
+
+- **Ritmo:** mediana dos dias entre uma compra e a seguinte, por cliente e loja, nos últimos 24 meses. Precisa de 7
+  dias diferentes com compra; com menos, não há ritmo para comparar.
+- **Entra na lista** quem está sem comprar há mais tempo que o próprio padrão (mesma conta dos "Valores fora do padrão") e
+  que passou do ritmo em pelo menos mais um intervalo e 15 dias. Cliente irregular tem mais folga.
+- **Ordem:** compra média por mês, da maior para a menor. Sem comprar há mais de um ano, sai da lista: já foi perdido.
+- Limites: não enxerga pedido em carteira, férias coletivas nem safra; em simulação, cliente de compras regulares é
+  apontado por engano em até 2% das vezes e o de compras totalmente irregulares em cerca de 6%.
 
 **Regra de carteira (confirmada em 2026-10-20):** um item de pedido está encerrado, e fica fora da
 carteira, quando acontece qualquer um destes casos:
@@ -258,6 +271,7 @@ OP **firme** é `C2_TPOP = 'F'`. Só as firmes entram nos indicadores de OP; as 
 | `pcp.plan_attainment` | kpi (gauge) | Σ `C2_QUJE` ÷ Σ `C2_QUANT` das OPs firmes com entrega (`C2_DATPRF`) no período. Sem OPs no período o título avisa e o percentual fica zerado (aceita comparação) | C2_TPOP, C2_QUANT, C2_QUJE, C2_DATPRF | tat | + |
 | `pcp.production_daily` | series | Σ `D3_QUANT` de apontamentos de produção (`D3_CF` iniciando com `PR`), não estornados (`D3_ESTORNO <> 'S'`). Série `production`, unidade QTY | D3_CF, D3_QUANT, D3_EMISSAO, D3_ESTORNO | op | + |
 | `pcp.losses` | kpi + series | Σ `D3_PERDA` ÷ (Σ `D3_QUANT` + Σ `D3_PERDA`) dos apontamentos de produção da SD3 (mesmo filtro de `pcp.production_daily`). A série `losses` traz o percentual de cada dia, semana ou mês (aceita comparação) | D3_PERDA, D3_QUANT, D3_CF, D3_ESTORNO, D3_EMISSAO | tat | - |
+| `pcp.loss_anomalies` | kpi + list | Produtos com perda apontada nos últimos 30 dias acima do próprio padrão (ver "Valores fora do padrão") | D3_PERDA, D3_QUANT, D3_COD, D3_EMISSAO | tat | - |
 | `pcp.hours_by_resource` | breakdown | Σ `H6_TEMPO` (convertido em horas, normal ou centesimal) por recurso, produtivas e improdutivas, unidade HOURS. **Opcional:** vem vazio se não houver apontamento na SH6. A fonte principal da produção é a SD3 | H6_RECURSO, H1_DESCRI, H6_TEMPO, H6_TIPOTEM, H6_DTAPONT | est | = |
 | `pcp.hours` | kpi + series | Σ horas apontadas na SH6 pela data do apontamento (`H6_DTAPONT`). A série traz `productive` (`H6_TIPO` diferente de "I") e `unproductive` (`H6_TIPO = 'I'`); o cartão soma as duas (aceita comparação) | H6_TEMPO, H6_TIPOTEM, H6_TIPO, H6_DTAPONT | tat | = |
 | `pcp.productivity` | breakdown | Σ `H6_QTDPROD` ÷ horas produtivas de cada recurso, unidade PER_HOUR. Sem total geral nem "Outros": somar taxas de produtos diferentes não tem sentido. Recurso sem hora produtiva fica fora | H6_RECURSO, H6_QTDPROD, H6_TEMPO, H6_TIPO | tat | + |
@@ -374,6 +388,7 @@ sobre o diagnóstico da base do cliente (`tools/diagnostico-rh.sql`, 2026-10-21)
 | `gpe.payroll_by_cc` | breakdown | Folha por centro de custo do lançamento (`RD_CC`), nas mesmas competências; a resposta traz os meses usados em `dateFrom`/`dateTo` | RD_CC, CTT_DESC01 | est | = |
 | `gpe.overtime` | kpi + series | Σ `RD_VALOR` das verbas de hora extra escolhidas no app (`overtimeCodes`), nas mesmas competências. Sem verbas, 422 | RD_PD, RD_VALOR | est | - |
 | `gpe.overtime_hours` | kpi | Σ `RD_HORAS` das mesmas verbas, só dos lançamentos em horas (`RD_TIPO1 = 'H'`) | RD_HORAS, RD_TIPO1 | est | - |
+| `gpe.overtime_anomalies` | kpi + list | Centros de custo com hora extra acima do próprio padrão na última competência fechada (ver "Valores fora do padrão") | RD_CC, RD_VALOR, RD_MAT, CTT_DESC01 | est | - |
 | `gpe.demographics` | breakdown | Ativos por `dimension=age` (até 24, 25–34, 35–44, 45–54, 55 ou mais), `tenure` (menos de 1 ano, 1–2, 3–5, 6–10, mais de 10) ou `sex` | RA_NASC, RA_ADMISSA, RA_SEXO | est | = |
 | `gpe.payroll_codes` | list (apoio) | Verbas de provento da filial, para escolher as de hora extra. Não traz dado de pessoa | RV_COD, RV_DESC, RV_TIPOCOD | est | — |
 
@@ -534,6 +549,31 @@ Brasil em blocos (`UfMap`) com `fis.by_state` ou `fis.by_state_in`.
 
 ---
 
+## Valores fora do padrão
+
+Conta comum de `com.price_anomalies`, `pcp.loss_anomalies`, `gpe.overtime_anomalies` e `fat.return_anomalies`
+(`tdash.core.u_outlier`). É posição de hoje: não depende do período pedido e não tem comparação.
+
+- **Habitual:** mediana dos valores anteriores do mesmo produto, centro de custo ou cliente, sem o valor avaliado.
+- **Fora do padrão:** distância do habitual maior que 3,5 desvios (desvio mediano absoluto × 1,4826; se ele der zero,
+  média das distâncias × 1,2533) **e** maior que a diferença mínima da tabela. Uma variação pequena em histórico muito
+  estável não vira aviso.
+- Com menos de 6 valores anteriores, não avalia.
+
+| Indicador | O que é avaliado | Histórico | Diferença mínima | Lado | Ordem |
+|---|---|---|---|---|---|
+| `com.price_anomalies` | Preço de cada produto em cada nota dos últimos 30 dias | Preço médio dos 12 dias de compra anteriores (até 1 ano) | 10% do habitual | Acima e abaixo | Diferença × quantidade |
+| `pcp.loss_anomalies` | Perda ÷ (produção + perda) do produto em 30 dias | 12 janelas anteriores de 30 dias com produção | 1 ponto percentual | Acima | Pontos acima |
+| `gpe.overtime_anomalies` | Valor do centro de custo na última competência fechada | 12 competências anteriores | 20% do habitual e 5% das horas extras da filial no mês | Acima | R$ acima |
+| `fat.return_anomalies` | Devoluções do cliente em 30 dias, em % da venda média mensal dele | 12 janelas anteriores de 30 dias, desde a primeira venda | 5 pontos percentuais | Acima | R$ acima |
+
+- **Preço muito abaixo** costuma ser unidade ou quantidade digitada errada na nota.
+- **LGPD:** competência de um centro de custo com menos pessoas que `MV_TDMINGR` não é avaliada nem entra no histórico.
+- Limites: é um aviso para conferir, não prova de erro. Em simulação, de 1% a 4% dos valores normais são apontados, e
+  até 6% em históricos muito irregulares. Reajuste de preço aparece até que as compras novas virem o habitual.
+
+---
+
 ## Parâmetros TDash (lidos com `SuperGetMV`, todos com padrão no código)
 
 | Parâmetro | Padrão | Uso |
@@ -558,7 +598,7 @@ Configurações) e não no SX6. São salvos por **servidor + empresa** e enviado
 
 | Parâmetro do app | Enviado como | Validação na API | Usado em |
 |---|---|---|---|
-| Verbas de hora extra | `overtimeCodes=101,102,105` | Até 30 códigos, cada um com 3 caracteres (`RV_COD`); todos precisam existir na SRV da filial | `gpe.overtime`, `gpe.overtime_hours` |
+| Verbas de hora extra | `overtimeCodes=101,102,105` | Até 30 códigos, cada um com 3 caracteres (`RV_COD`); todos precisam existir na SRV da filial | `gpe.overtime`, `gpe.overtime_hours`, `gpe.overtime_anomalies` |
 | Visão da DRE | `view=001` | 3 caracteres (`CTS_CODPLA`); precisa existir na CTS | `ctb.income_statement`, `ctb.margins`, `ctb.revenue_expense` |
 | Visão do Balanço | `view=002` | Idem | `ctb.balance_sheet`, `ctb.liquidity` |
 | Linhas da DRE | `lines=netRevenue:<linha>,grossProfit:<linha>,operatingProfit:<linha>,netProfit:<linha>,revenue:<linha>,expense:<linha>` | Papéis fixos (lista acima); linha com até 20 caracteres (`CTS_CONTAG`) existente na visão | `ctb.margins`, `ctb.revenue_expense` |

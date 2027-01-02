@@ -3,6 +3,13 @@
 Do mais recente para o mais antigo. Cada linha diz o que mudou para quem mantém os fontes. O porquê de cada regra
 está no [catálogo de indicadores](10-catalogo-de-indicadores.md).
 
+## 2027-01-02
+
+| Módulo | Mudança | Fontes |
+|---|---|---|
+| Núcleo, COM, PCP, GPE, FAT | **Valores fora do padrão**: preço de compra (`com.price_anomalies`), perda (`pcp.loss_anomalies`), hora extra por centro de custo (`gpe.overtime_anomalies`) e devolução por cliente (`fat.return_anomalies`), cada um comparado com o próprio histórico | `core/tdash.core.outlier`, `com/tdash.com.anomaly`, `pcp/tdash.pcp.anomaly`, `gpe/tdash.gpe.anomaly`, `fat/tdash.fat.customers` (novos); APIs e repositórios dos quatro módulos; testes `tests/core/test_tdash_core_outlier`, `tests/com/test_tdash_com_anomaly`, `tests/pcp/test_tdash_pcp_anomaly`, `tests/gpe/test_tdash_gpe_anomaly`, `tests/fat/test_tdash_fat_customers` |
+| FAT | **Clientes que estão parando de comprar** (`fat.quiet_customers`): tempo sem compra contra o ritmo de cada cliente | `fat/tdash.fat.customers` (novo), `fat/tdash.fat.repository`, `fat/tdash.fat.api`; teste `tests/fat/test_tdash_fat_customers` |
+
 ## 2027-01-01
 
 | Módulo | Mudança | Fontes |

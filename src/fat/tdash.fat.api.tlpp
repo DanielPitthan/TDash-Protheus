@@ -7,6 +7,11 @@
 #define TTL_TAT 1800
 #define TTL_EST 43200
 
+// Devoluções fora do padrão: 30 dias avaliados e 12 janelas de 30 dias de histórico
+#define RETURN_DAYS 390
+// Ritmo de compra de cada cliente: 24 meses
+#define RHYTHM_DAYS 730
+
 #define DEFAULT_TOP       10
 #define DEFAULT_PAGE_SIZE 20
 
@@ -131,6 +136,7 @@ method getKpis() class TDashFatApi
     local aIds     := {} as array
     local aItems   := {} as array
     local aDef     := {} as array
+    local aPosition := { "fat.backlog", "fat.return_anomalies", "fat.quiet_customers" } as array
     local lCompare := .F. as logical
     local nTtl     := TTL_EST as numeric
     local nValue   := 0 as numeric
@@ -164,7 +170,8 @@ method getKpis() class TDashFatApi
         for nX := 1 to Len(aIds)
             aDef     := tdash.core.u_findIndicator(fatCatalog(), aIds[nX], "kpi")
             nValue   := ::kpiValue(aDef[1], oPeriod:dFrom, oPeriod:dTo)
-            lCompare := oPeriod:hasCompare() .and. aDef[1] <> "fat.backlog"
+            // Posição de hoje não tem comparação
+            lCompare := oPeriod:hasCompare() .and. AScan(aPosition, {|x| x == aDef[1]}) == 0
             nPrev    := 0
             if lCompare
                 nPrev := ::kpiValue(aDef[1], oPeriod:compareFrom(), oPeriod:compareTo())
@@ -403,15 +410,33 @@ method getList() class TDashFatApi
         return .T.
     endIf
 
-    aAdd(aColumns, tdash.core.u_jsonColumn("document", "Pedido", "text"))
-    aAdd(aColumns, tdash.core.u_jsonColumn("party", "Cliente", "text"))
-    aAdd(aColumns, tdash.core.u_jsonColumn("product", "Produto", "text"))
-    aAdd(aColumns, tdash.core.u_jsonColumn("dueDate", "Entrega", "date"))
-    aAdd(aColumns, tdash.core.u_jsonColumn("quantity", "Saldo (qtd.)", "QTY"))
-    aAdd(aColumns, tdash.core.u_jsonColumn("balance", "Saldo (R$)", "BRL"))
-
     TRY
-        jBody := oRepo:backlogItems(nPage, nPageSize)
+        do case
+            case cId == "fat.return_anomalies"
+                aAdd(aColumns, tdash.core.u_jsonColumn("document", "Código", "text"))
+                aAdd(aColumns, tdash.core.u_jsonColumn("party", "Cliente", "text"))
+                aAdd(aColumns, tdash.core.u_jsonColumn("returned", "Devolvido em 30 dias", "BRL"))
+                aAdd(aColumns, tdash.core.u_jsonColumn("excess", "Acima do habitual", "BRL"))
+                aAdd(aColumns, tdash.core.u_jsonColumn("rate", "% da venda mensal", "PCT"))
+                aAdd(aColumns, tdash.core.u_jsonColumn("usual", "% habitual", "PCT"))
+                jBody := tdash.core.u_pageRows(returnRows(oRepo, Date()), { "document", "party", "returned", "rate", "usual", "excess" }, nPage, nPageSize)
+            case cId == "fat.quiet_customers"
+                aAdd(aColumns, tdash.core.u_jsonColumn("document", "Código", "text"))
+                aAdd(aColumns, tdash.core.u_jsonColumn("party", "Cliente", "text"))
+                aAdd(aColumns, tdash.core.u_jsonColumn("daysQuiet", "Sem comprar há", "DAYS"))
+                aAdd(aColumns, tdash.core.u_jsonColumn("rhythm", "Costuma comprar a cada", "DAYS"))
+                aAdd(aColumns, tdash.core.u_jsonColumn("lastPurchase", "Última compra", "date"))
+                aAdd(aColumns, tdash.core.u_jsonColumn("monthly", "Compra média por mês", "BRL"))
+                jBody := tdash.core.u_pageRows(quietRows(oRepo, Date()), { "document", "party", "lastPurchase", "daysQuiet", "rhythm", "monthly" }, nPage, nPageSize)
+            otherwise // fat.backlog
+                aAdd(aColumns, tdash.core.u_jsonColumn("document", "Pedido", "text"))
+                aAdd(aColumns, tdash.core.u_jsonColumn("party", "Cliente", "text"))
+                aAdd(aColumns, tdash.core.u_jsonColumn("product", "Produto", "text"))
+                aAdd(aColumns, tdash.core.u_jsonColumn("dueDate", "Entrega", "date"))
+                aAdd(aColumns, tdash.core.u_jsonColumn("quantity", "Saldo (qtd.)", "QTY"))
+                aAdd(aColumns, tdash.core.u_jsonColumn("balance", "Saldo (R$)", "BRL"))
+                jBody := oRepo:backlogItems(nPage, nPageSize)
+        endCase
         jBody["columns"] := aColumns
 
         oHelper:setCacheHeaders(aDef[6])
@@ -458,6 +483,10 @@ method kpiValue(cId as character, dFrom as date, dTo as date) as numeric class T
             endIf
         case cId == "fat.backlog"
             nValue := oRepo:backlog()
+        case cId == "fat.return_anomalies"
+            nValue := Len(returnRows(oRepo, Date()))
+        case cId == "fat.quiet_customers"
+            nValue := Len(quietRows(oRepo, Date()))
         case cId == "fat.gross_profit"
             nValue := tdash.fat.u_resultSum(::resultRows(dFrom, dTo), ::lReform)["gross"]
         case cId == "fat.net_profit"
@@ -466,6 +495,31 @@ method kpiValue(cId as character, dFrom as date, dTo as date) as numeric class T
             nValue := tdash.fat.u_resultSum(::resultRows(dFrom, dTo), ::lReform)["taxes"]
     endCase
 return nValue
+
+/*/{Protheus.doc} returnRows
+Clientes com devoluções acima do padrão nos últimos 30 dias.
+@type static function
+@author TDash
+@since 02/01/2027
+@param oRepo, object, TDashFatRepository
+@param dToday, date, hoje
+@return array, linhas de tdash.fat.u_returnAnomalies
+/*/
+static function returnRows(oRepo as object, dToday as date) as array
+    local dFrom := DaySub(dToday, RETURN_DAYS - 1) as date
+return tdash.fat.u_returnAnomalies(oRepo:salesByCustomerDay(dFrom, dToday), oRepo:returnsByCustomerDay(dFrom, dToday), dToday)
+
+/*/{Protheus.doc} quietRows
+Clientes sem comprar há mais tempo que o ritmo habitual.
+@type static function
+@author TDash
+@since 02/01/2027
+@param oRepo, object, TDashFatRepository
+@param dToday, date, hoje
+@return array, linhas de tdash.fat.u_quietCustomers
+/*/
+static function quietRows(oRepo as object, dToday as date) as array
+return tdash.fat.u_quietCustomers(oRepo:salesByCustomerDay(DaySub(dToday, RHYTHM_DAYS), dToday), dToday)
 
 /*/{Protheus.doc} forecastItems
 Itens da previsão do mês corrente. Com pouco histórico, só o realizado e um aviso.
@@ -510,6 +564,8 @@ return {;
     { "fat.returns",            { "kpi" },           "Devoluções",              "BRL",   "down_is_good", TTL_TAT },;
     { "fat.target_attainment",  { "kpi" },           "Meta x realizado",        "PCT",   "up_is_good",   TTL_TAT },;
     { "fat.backlog",            { "kpi", "list" },   "Carteira de pedidos",     "BRL",   "up_is_good",   TTL_OP  },;
+    { "fat.return_anomalies",   { "kpi", "list" },   "Devoluções fora do padrão", "COUNT", "down_is_good", TTL_TAT },;
+    { "fat.quiet_customers",    { "kpi", "list" },   "Clientes que estão parando de comprar", "COUNT", "down_is_good", TTL_TAT },;
     { "fat.top_customers",      { "breakdown" },     "Maiores clientes",        "BRL",   "neutral",      TTL_TAT },;
     { "fat.top_products",       { "breakdown" },     "Produtos mais vendidos",  "BRL",   "neutral",      TTL_TAT },;
     { "fat.by_seller",          { "breakdown" },     "Faturamento por vendedor", "BRL",  "neutral",      TTL_TAT },;

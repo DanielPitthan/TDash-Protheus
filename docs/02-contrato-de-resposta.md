@@ -63,7 +63,7 @@ Todos vão na query string. Valor inválido responde `400` (`TDASH-400-PARAM`) c
 | `dimension` | `breakdown` de alguns indicadores | Lista fechada por indicador (ver [04](04-modulos.md)) | A primeira da lista |
 | `page`, `pageSize` | `list` | `page` ≥ 1; `pageSize` de 1 a 100 | 1 e 20 |
 | `view` | Contabilidade | Código da visão gerencial (3 caracteres) | Obrigatório, senão `422` |
-| `overtimeCodes` | `gpe.overtime`, `gpe.overtime_hours` | Até 30 verbas (`RV_COD`, 3 caracteres) separadas por vírgula | Obrigatório, senão `422` |
+| `overtimeCodes` | `gpe.overtime`, `gpe.overtime_hours`, `gpe.overtime_anomalies` | Até 30 verbas (`RV_COD`, 3 caracteres) separadas por vírgula | Obrigatório, senão `422` |
 
 **O período que o app manda** é o intervalo de calendário da escolha no topo da tela:
 

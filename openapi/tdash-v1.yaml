@@ -134,7 +134,8 @@ paths:
       summary: Valores de um ou mais cartões de KPI
       description: |
         Um id fora do catálogo do módulo faz a chamada inteira responder 404.
-        gpe.overtime e gpe.overtime_hours exigem overtimeCodes (sem eles, 422).
+        gpe.overtime, gpe.overtime_hours e gpe.overtime_anomalies exigem overtimeCodes (sem eles, 422).
+        Os ids *_anomalies e fat.quiet_customers são posição de hoje: ignoram o período e a comparação.
       parameters:
         - $ref: '#/components/parameters/Module'
         - $ref: '#/components/parameters/TenantId'

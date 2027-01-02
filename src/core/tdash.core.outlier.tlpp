@@ -1,0 +1,122 @@
+#include 'tlpp-core.th'
+#include 'totvs.ch'
+
+namespace tdash.core
+
+// Quantos desvios acima do habitual contam como fora do padrão (Iglewicz e Hoaglin)
+#define OUTLIER_LIMIT 3.5
+// Histórico mínimo, em valores, para dizer o que é habitual
+#define MIN_VALUES    6
+
+/*/{Protheus.doc} TDashCoreOutlier
+Valor fora do padrão: compara um valor com a mediana do próprio histórico. Mediana e desvio mediano não se deixam levar
+por um valor extremo antigo, ao contrário da média e do desvio padrão.
+@type function
+@author TDash
+@since 02/01/2027
+/*/
+
+/*/{Protheus.doc} u_median
+Mediana de uma lista. Não altera a lista recebida.
+@type user function
+@author TDash
+@since 02/01/2027
+@param aValues, array, números
+@return numeric, mediana; 0 para lista vazia
+/*/
+User Function median(aValues as array) as numeric
+    local aSorted := aClone(aValues) as array
+    local nCount  := Len(aValues) as numeric
+    local nResult := 0 as numeric
+
+    if nCount > 0
+        aSort(aSorted)
+        nResult := (aSorted[Int((nCount + 1) / 2)] + aSorted[Int(nCount / 2) + 1]) / 2
+    endIf
+return nResult
+
+/*/{Protheus.doc} u_outlier
+Diz se um valor está fora do padrão do histórico. Exige passar de 3,5 desvios e também da diferença mínima, que evita
+apontar variação pequena em histórico muito estável.
+@type user function
+@author TDash
+@since 02/01/2027
+@param aHistory, array, valores anteriores, sem o que está sendo avaliado
+@param nValue, numeric, valor avaliado
+@param nFloor, numeric, diferença mínima, na unidade do valor
+@return array, { valor habitual, lado }: lado 1 = acima do padrão, -1 = abaixo, 0 = normal ou histórico insuficiente
+/*/
+User Function outlier(aHistory as array, nValue as numeric, nFloor as numeric) as array
+    local aDistance := {} as array
+    local nUsual    := tdash.core.u_median(aHistory) as numeric
+    local nSpread   := 0 as numeric
+    local nTotal    := 0 as numeric
+    local nSide     := 0 as numeric
+    local nX        := 0 as numeric
+
+    if Len(aHistory) >= MIN_VALUES
+        for nX := 1 to Len(aHistory)
+            aAdd(aDistance, Abs(aHistory[nX] - nUsual))
+            nTotal += aDistance[nX]
+        next nX
+
+        // 1,4826 e 1,2533 levam as duas medidas à escala do desvio padrão
+        nSpread := 1.4826 * tdash.core.u_median(aDistance)
+        if nSpread == 0
+            // Mais da metade dos valores é igual: usa a média das distâncias
+            nSpread := 1.2533 * nTotal / Len(aDistance)
+        endIf
+
+        if Abs(nValue - nUsual) > Max(OUTLIER_LIMIT * nSpread, nFloor)
+            nSide := 1
+            if nValue < nUsual
+                nSide := -1
+            endIf
+        endIf
+    endIf
+return { nUsual, nSide }
+
+/*/{Protheus.doc} u_sortByImpact
+Ordena linhas pela coluna de impacto, da maior para a menor. No empate vale a primeira coluna, para as páginas da lista
+não repetirem nem pularem linhas.
+@type user function
+@author TDash
+@since 02/01/2027
+@param aRows, array, linhas; a primeira coluna é texto
+@param nColumn, numeric, coluna numérica
+@return array, as mesmas linhas, ordenadas
+/*/
+User Function sortByImpact(aRows as array, nColumn as numeric) as array
+    aSort(aRows, , , {|a, b| a[nColumn] > b[nColumn] .or. (a[nColumn] == b[nColumn] .and. a[1] < b[1])})
+return aRows
+
+/*/{Protheus.doc} u_pageRows
+Página de uma lista a partir de linhas já calculadas.
+@type user function
+@author TDash
+@since 02/01/2027
+@param aRows, array, linhas
+@param aKeys, array, chave JSON de cada coluna, na ordem das linhas
+@param nPage, numeric, página (a partir de 1)
+@param nPageSize, numeric, itens por página
+@return json, { items, hasNext, total }
+/*/
+User Function pageRows(aRows as array, aKeys as array, nPage as numeric, nPageSize as numeric) as json
+    local jResult := jsonObject():new() as json
+    local jItem   as json
+    local aItems  := {} as array
+    local nX      := 0 as numeric
+    local nY      := 0 as numeric
+
+    for nX := (nPage - 1) * nPageSize + 1 to Min(nPage * nPageSize, Len(aRows))
+        jItem := jsonObject():new()
+        for nY := 1 to Len(aKeys)
+            jItem[aKeys[nY]] := aRows[nX][nY]
+        next nY
+        aAdd(aItems, jItem)
+    next nX
+
+    jResult["items"]   := aItems
+    jResult["total"]   := Len(aRows)
+    jResult["hasNext"] := (nPage * nPageSize) < Len(aRows)
+return jResult

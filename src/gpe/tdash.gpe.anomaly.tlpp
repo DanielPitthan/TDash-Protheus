@@ -1,0 +1,76 @@
+#include 'tlpp-core.th'
+#include 'totvs.ch'
+
+namespace tdash.gpe
+
+// Competências anteriores que formam o valor habitual
+#define HISTORY_MONTHS 12
+// Diferença mínima: 20% do habitual do centro de custo e 5% das horas extras da filial no mês
+#define MIN_CHANGE     0.20
+#define MIN_SHARE      0.05
+
+/*/{Protheus.doc} u_overtimeAnomalies
+Centros de custo com valor de hora extra acima do próprio padrão na competência, do maior excesso para o menor.
+LGPD: competência de um centro de custo com menos pessoas que o mínimo não é avaliada nem entra no histórico.
+Regras: docs/10-catalogo-de-indicadores.md (Valores fora do padrão).
+@type user function
+@author TDash
+@since 02/01/2027
+@param aRows, array, TDashGpeRepository:overtimeByCc
+@param cMonth, character, competência avaliada (AAAAMM)
+@param nMin, numeric, mínimo de pessoas (MV_TDMINGR)
+@return array, { { centro de custo, descrição, valor, habitual, acima do habitual }, ... }
+/*/
+User Function overtimeAnomalies(aRows as array, cMonth as character, nMin as numeric) as array
+    local jIndex   := jsonObject():new() as json
+    local aGroups  := {} as array
+    local aHistory := {} as array
+    local aCheck   := {} as array
+    local aResult  := {} as array
+    local cFirst   := cMonth as character
+    local cKey     := "" as character
+    local cPast    := "" as character
+    local nTotal   := 0 as numeric
+    local nValue   := 0 as numeric
+    local nX       := 0 as numeric
+    local nY       := 0 as numeric
+
+    for nX := 1 to Len(aRows)
+        cKey := "C" + aRows[nX][1]
+        if !jIndex:hasProperty(cKey)
+            aAdd(aGroups, { aRows[nX][1], aRows[nX][2], jsonObject():new() })
+            jIndex[cKey] := Len(aGroups)
+        endIf
+        aGroups[jIndex[cKey]][3]["M" + aRows[nX][3]] := { aRows[nX][4], aRows[nX][5] }
+        if aRows[nX][3] < cFirst
+            cFirst := aRows[nX][3]
+        endIf
+        if aRows[nX][3] == cMonth
+            nTotal += aRows[nX][4]
+        endIf
+    next nX
+
+    for nX := 1 to Len(aGroups)
+        if aGroups[nX][3]:hasProperty("M" + cMonth) .and. aGroups[nX][3]["M" + cMonth][2] >= nMin
+            aHistory := {}
+            for nY := 1 to HISTORY_MONTHS
+                cPast := tdash.gpe.u_monthShift(cMonth, 0 - nY)
+                do case
+                    case cPast < cFirst
+                        // Antes da primeira hora extra da filial não há histórico
+                        exit
+                    case !aGroups[nX][3]:hasProperty("M" + cPast)
+                        aAdd(aHistory, 0)
+                    case aGroups[nX][3]["M" + cPast][2] >= nMin
+                        aAdd(aHistory, aGroups[nX][3]["M" + cPast][1])
+                endCase
+            next nY
+
+            nValue := aGroups[nX][3]["M" + cMonth][1]
+            aCheck := tdash.core.u_outlier(aHistory, nValue, Max(tdash.core.u_median(aHistory) * MIN_CHANGE, nTotal * MIN_SHARE))
+            if aCheck[2] > 0
+                aAdd(aResult, { aGroups[nX][1], aGroups[nX][2], Round(nValue, 2), Round(aCheck[1], 2), Round(nValue - aCheck[1], 2) })
+            endIf
+        endIf
+    next nX
+return tdash.core.u_sortByImpact(aResult, 5)

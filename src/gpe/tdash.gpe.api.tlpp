@@ -107,7 +107,7 @@ method getKpis() class TDashGpeApi
             oHelper:notFound(aIds[nX], "gpe")
             return .T.
         endIf
-        if aIds[nX] == "gpe.overtime" .or. aIds[nX] == "gpe.overtime_hours"
+        if aIds[nX] == "gpe.overtime" .or. aIds[nX] == "gpe.overtime_hours" .or. aIds[nX] == "gpe.overtime_anomalies"
             lOvertime := .T.
         endIf
     next nX
@@ -366,6 +366,9 @@ method getList() class TDashGpeApi
     local jBody     as json
     local aDef      := {} as array
     local aColumns  := {} as array
+    local aCodes    := {} as array
+    local cLabel    := "Horas extras" as character
+    local cMonth    := "" as character
     local cId       := oRequest:path("id") as character
     local nPage     := 0 as numeric
     local nPageSize := 0 as numeric
@@ -383,11 +386,32 @@ method getList() class TDashGpeApi
         return .T.
     endIf
 
+    if cId == "gpe.overtime_anomalies"
+        aCodes := tdash.core.u_parseCodeList(oRequest:query("overtimeCodes"), CODE_LEN, MAX_CODES)
+        if Len(aCodes) == 0
+            ::configError("Escolha as verbas de hora extra nas Configurações do app.")
+            return .T.
+        endIf
+    endIf
+
     TRY
         oRepo := TDashGpeRepository():new()
-        aAdd(aColumns, tdash.core.u_jsonColumn("document", "Verba", "text"))
-        aAdd(aColumns, tdash.core.u_jsonColumn("party", "Descrição", "text"))
-        jBody := oRepo:payrollCodes(nPage, nPageSize)
+        if cId == "gpe.overtime_anomalies"
+            cMonth := oRepo:lastClosedMonth(Left(DToS(Date()), 6))
+            if !Empty(cMonth)
+                cLabel += " (" + tdash.gpe.u_monthLabel(cMonth, cMonth) + ")"
+            endIf
+            aAdd(aColumns, tdash.core.u_jsonColumn("document", "Centro de custo", "text"))
+            aAdd(aColumns, tdash.core.u_jsonColumn("party", "Descrição", "text"))
+            aAdd(aColumns, tdash.core.u_jsonColumn("value", cLabel, "BRL"))
+            aAdd(aColumns, tdash.core.u_jsonColumn("usual", "Valor habitual", "BRL"))
+            aAdd(aColumns, tdash.core.u_jsonColumn("excess", "Acima do habitual", "BRL"))
+            jBody := tdash.core.u_pageRows(overtimeRows(oRepo, aCodes, cMonth), { "document", "party", "value", "usual", "excess" }, nPage, nPageSize)
+        else
+            aAdd(aColumns, tdash.core.u_jsonColumn("document", "Verba", "text"))
+            aAdd(aColumns, tdash.core.u_jsonColumn("party", "Descrição", "text"))
+            jBody := oRepo:payrollCodes(nPage, nPageSize)
+        endIf
         jBody["columns"] := aColumns
 
         oHelper:setCacheHeaders(aDef[6])
@@ -444,6 +468,10 @@ method kpi(aDef as array, oPeriod as object, oRepo as object, aCodes as array, n
             if lCompare
                 nPrev := absenteeism(oRepo, oPeriod:compareFrom(), oPeriod:compareTo())
             endIf
+        case cId == "gpe.overtime_anomalies"
+            // Sempre a última competência fechada, qualquer que seja o período
+            lCompare := .F.
+            nValue   := Len(overtimeRows(oRepo, aCodes, oRepo:lastClosedMonth(Left(DToS(Date()), 6))))
         otherwise // gpe.payroll, gpe.overtime, gpe.overtime_hours: competências fechadas
             aMonths := tdash.gpe.u_payrollMonths(Left(DToS(oPeriod:dFrom), 6), Left(DToS(oPeriod:dTo), 6), ;
                 oRepo:lastClosedMonth(Left(DToS(oPeriod:dTo), 6)), oPeriod:cCompare)
@@ -499,6 +527,24 @@ static function minGroup() as numeric
         nMin := 5
     endIf
 return nMin
+
+/*/{Protheus.doc} overtimeRows
+Centros de custo com hora extra acima do padrão na competência. Vazio quando não há folha fechada.
+@type static function
+@author TDash
+@since 02/01/2027
+@param oRepo, object, TDashGpeRepository
+@param aCodes, array, verbas de hora extra
+@param cMonth, character, última competência fechada (AAAAMM)
+@return array, linhas de tdash.gpe.u_overtimeAnomalies
+/*/
+static function overtimeRows(oRepo as object, aCodes as array, cMonth as character) as array
+    local aRows := {} as array
+
+    if !Empty(cMonth)
+        aRows := tdash.gpe.u_overtimeAnomalies(oRepo:overtimeByCc(aCodes, tdash.gpe.u_monthShift(cMonth, -12), cMonth), cMonth, minGroup())
+    endIf
+return aRows
 
 /*/{Protheus.doc} averageHeadcount
 Quadro médio do período: média entre a véspera do início e o fim.
@@ -693,5 +739,6 @@ return {;
     { "gpe.payroll_by_cc",  { "breakdown" },           "Folha por centro de custo",      "BRL",   "neutral",      TTL_EST },;
     { "gpe.overtime",       { "kpi", "series" },       "Horas extras",                   "BRL",   "down_is_good", TTL_EST },;
     { "gpe.overtime_hours", { "kpi" },                 "Horas extras (horas)",           "HOURS", "down_is_good", TTL_EST },;
+    { "gpe.overtime_anomalies", { "kpi", "list" },     "Horas extras fora do padrão",    "COUNT", "down_is_good", TTL_EST },;
     { "gpe.demographics",   { "breakdown" },           "Perfil do quadro",               "COUNT", "neutral",      TTL_EST },;
     { "gpe.payroll_codes",  { "list" },                "Verbas de provento",             "COUNT", "neutral",      TTL_EST } }

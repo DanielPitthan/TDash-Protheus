@@ -1,0 +1,55 @@
+#include "tlpp-core.th"
+#include "tlpp-probat.th"
+
+namespace tests.com
+
+/*/{Protheus.doc} test_tdash_com_anomaly
+Testes PROBAT dos preços de compra fora do padrão (sem banco).
+@type class
+@author TDash
+@since 02/01/2027
+/*/
+@TestFixture()
+Class test_tdash_com_anomaly
+    Public Method New() as Object
+
+    @Test('priceAnomalies: preço alto, baixo e normal')
+    Public Method priceAnomalies_HighAndLow() as Logical
+
+    @Test('priceAnomalies: produto sem histórico fica fora')
+    Public Method priceAnomalies_NewProduct() as Logical
+EndClass
+
+Method New() as Object Class test_tdash_com_anomaly
+Return Self
+
+Method priceAnomalies_HighAndLow() as Logical Class test_tdash_com_anomaly
+    Local aRows    := {} as Array
+    Local aHistory := {} as Array
+    Local nX       := 0 as Numeric
+
+    For nX := 1 To 8
+        aAdd(aHistory, { "MP1", "202611" + StrZero(30 - nX, 2), 1000, 100 })
+    Next nX
+
+    aRows := tdash.com.u_priceAnomalies({ ;
+        { "MP1", "RESINA", "100/1", "FORNECEDOR A", "20261215", 1500, 100 }, ;
+        { "MP1", "RESINA", "101/1", "FORNECEDOR B", "20261216", 1050, 100 }, ;
+        { "MP1", "RESINA", "102/1", "FORNECEDOR C", "20261217", 100, 100 } }, aHistory)
+
+    tlpp.probat.assertEquals(Len(aRows), 2)
+    // Maior impacto primeiro: 9 x 100 contra 5 x 100
+    tlpp.probat.assertEquals(aRows[1][1], "102/1")
+    tlpp.probat.assertEquals(aRows[1][7], -90)
+    tlpp.probat.assertEquals(aRows[1][9], 900)
+    tlpp.probat.assertEquals(aRows[2][1], "100/1")
+    tlpp.probat.assertEquals(aRows[2][5], 15)
+    tlpp.probat.assertEquals(aRows[2][6], 10)
+    tlpp.probat.assertEquals(aRows[2][7], 50)
+Return .T.
+
+Method priceAnomalies_NewProduct() as Logical Class test_tdash_com_anomaly
+    Local aRows := tdash.com.u_priceAnomalies({ { "MP2", "TAMPA", "100/1", "FORNECEDOR A", "20261215", 1500, 100 } }, {}) as Array
+
+    tlpp.probat.assertEquals(Len(aRows), 0)
+Return .T.

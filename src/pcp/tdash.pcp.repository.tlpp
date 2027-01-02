@@ -24,6 +24,7 @@ class TDashPcpRepository
     public method planTotals(dFrom as date, dTo as date) as array
     public method productionTotals(dFrom as date, dTo as date) as array
     public method productionByDay(dFrom as date, dTo as date) as array
+    public method productLosses(dFrom as date, dTo as date) as array
     public method topProducts(dFrom as date, dTo as date) as array
     public method hoursByResource(dFrom as date, dTo as date) as array
     public method timeEntries(dFrom as date, dTo as date) as array
@@ -203,6 +204,40 @@ method productionByDay(dFrom as date, dTo as date) as array class TDashPcpReposi
         cAlias := oQuery:getAlias()
         while !(cAlias)->(Eof())
             aAdd(aRows, { (cAlias)->DIA, (cAlias)->PRODUZIDA, (cAlias)->PERDIDA })
+            (cAlias)->(DbSkip())
+        endDo
+        oQuery:close()
+    endIf
+return aRows
+
+/*/{Protheus.doc} productLosses
+Produção e perda apontadas por produto e dia.
+@type method
+@author TDash
+@since 02/01/2027
+@param dFrom, date, início (D3_EMISSAO)
+@param dTo, date, fim
+@return array, { { código, descrição, data AAAAMMDD, produzida, perdida }, ... }
+/*/
+method productLosses(dFrom as date, dTo as date) as array class TDashPcpRepository
+    local aRows  := {} as array
+    local cQry   := "" as character
+    local cAlias := "" as character
+    local oQuery as object
+
+    cQry := " SELECT D3.D3_COD CODIGO, MAX(B1.B1_DESC) DESCRICAO, D3.D3_EMISSAO DIA, SUM(D3.D3_QUANT) PRODUZIDA, SUM(D3.D3_PERDA) PERDIDA "
+    cQry += " FROM " + RetSqlName("SD3") + " D3 "
+    cQry += " LEFT JOIN " + RetSqlName("SB1") + " B1 ON B1.B1_FILIAL = ? AND B1.B1_COD = D3.D3_COD AND B1.D_E_L_E_T_ = ' ' "
+    cQry += ::productionWhere()
+    cQry += " GROUP BY D3.D3_COD, D3.D3_EMISSAO "
+
+    oQuery := tdash.core.TDashQuery():new(cQry)
+    oQuery:setString(1, FWxFilial("SB1"))
+    ::bindProduction(oQuery, 2, dFrom, dTo)
+    if oQuery:open()
+        cAlias := oQuery:getAlias()
+        while !(cAlias)->(Eof())
+            aAdd(aRows, { AllTrim((cAlias)->CODIGO), AllTrim((cAlias)->DESCRICAO), (cAlias)->DIA, (cAlias)->PRODUZIDA, (cAlias)->PERDIDA })
             (cAlias)->(DbSkip())
         endDo
         oQuery:close()

@@ -1,0 +1,86 @@
+#include "tlpp-core.th"
+#include "tlpp-probat.th"
+
+namespace tests.fat
+
+/*/{Protheus.doc} test_tdash_fat_customers
+Testes PROBAT das devoluções fora do padrão e dos clientes que estão parando de comprar (sem banco).
+@type class
+@author TDash
+@since 02/01/2027
+/*/
+@TestFixture()
+Class test_tdash_fat_customers
+    Public Method New() as Object
+
+    @Test('returnAnomalies: devolução acima do padrão do cliente')
+    Public Method returnAnomalies_AboveUsual() as Logical
+
+    @Test('quietCustomers: silêncio além do ritmo de cada cliente')
+    Public Method quietCustomers_BeyondRhythm() as Logical
+
+    @Test('quietCustomers: mais de um ano sem comprar fica fora')
+    Public Method quietCustomers_LostCustomer() as Logical
+EndClass
+
+Method New() as Object Class test_tdash_fat_customers
+Return Self
+
+Method returnAnomalies_AboveUsual() as Logical Class test_tdash_fat_customers
+    Local dToday   := SToD("20261231") as Date
+    Local aSales   := {} as Array
+    Local aReturns := {} as Array
+    Local aRows    := {} as Array
+    Local nX       := 0 as Numeric
+
+    // Dois clientes com venda de 1.000 em cada uma das 10 janelas; só o primeiro devolve 300 na atual
+    For nX := 0 To 9
+        aAdd(aSales, { "000001/01", "CLIENTE A", DToS(DaySub(dToday, nX * 30)), 1000 })
+        aAdd(aSales, { "000002/01", "CLIENTE B", DToS(DaySub(dToday, nX * 30)), 1000 })
+        aAdd(aReturns, { "000002/01", DToS(DaySub(dToday, nX * 30)), 20 })
+    Next nX
+    aAdd(aReturns, { "000001/01", "20261220", 300 })
+
+    aRows := tdash.fat.u_returnAnomalies(aSales, aReturns, dToday)
+    tlpp.probat.assertEquals(Len(aRows), 1)
+    tlpp.probat.assertEquals(aRows[1][1], "000001/01")
+    tlpp.probat.assertEquals(aRows[1][4], 30)
+    tlpp.probat.assertEquals(aRows[1][5], 0)
+    tlpp.probat.assertEquals(aRows[1][6], 300)
+Return .T.
+
+Method quietCustomers_BeyondRhythm() as Logical Class test_tdash_fat_customers
+    Local dToday := SToD("20261231") as Date
+    Local aSales := {} as Array
+    Local aRows  := {} as Array
+    Local nX     := 0 as Numeric
+
+    // A compra a cada 10 dias e parou há 40; B compra a cada 60 e está há 40, dentro do ritmo
+    For nX := 7 To 0 Step -1
+        aAdd(aSales, { "000001/01", "CLIENTE A", DToS(DaySub(dToday, 40 + nX * 10)), 500 })
+    Next nX
+    For nX := 7 To 0 Step -1
+        aAdd(aSales, { "000002/01", "CLIENTE B", DToS(DaySub(dToday, 40 + nX * 60)), 500 })
+    Next nX
+    // C comprou poucas vezes: não há ritmo para comparar
+    aAdd(aSales, { "000003/01", "CLIENTE C", "20260601", 500 })
+
+    aRows := tdash.fat.u_quietCustomers(aSales, dToday)
+    tlpp.probat.assertEquals(Len(aRows), 1)
+    tlpp.probat.assertEquals(aRows[1][1], "000001/01")
+    tlpp.probat.assertEquals(aRows[1][4], 40)
+    tlpp.probat.assertEquals(aRows[1][5], 10)
+    // 4.000 em 70 dias
+    tlpp.probat.assertEquals(aRows[1][6], 1714.29)
+Return .T.
+
+Method quietCustomers_LostCustomer() as Logical Class test_tdash_fat_customers
+    Local dToday := SToD("20261231") as Date
+    Local aSales := {} as Array
+    Local nX     := 0 as Numeric
+
+    For nX := 7 To 0 Step -1
+        aAdd(aSales, { "000001/01", "CLIENTE A", DToS(DaySub(dToday, 400 + nX * 10)), 500 })
+    Next nX
+    tlpp.probat.assertEquals(Len(tdash.fat.u_quietCustomers(aSales, dToday)), 0)
+Return .T.
