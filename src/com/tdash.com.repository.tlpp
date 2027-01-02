@@ -30,6 +30,8 @@ class TDashComRepository
     public method leadTimeDelivery(dFrom as date, dTo as date) as numeric
     public method topSuppliers(dFrom as date, dTo as date) as array
     public method priceEvolution(dFrom as date, dTo as date, nTop as numeric) as array
+    public method recentPurchases(dFrom as date, dTo as date) as array
+    public method priceHistory(dFrom as date, dRecent as date, dTo as date) as array
     public method traceRows(dFrom as date, dTo as date) as array
 
     private method purchasesFrom(cJoin as character) as character
@@ -479,9 +481,89 @@ method priceEvolution(dFrom as date, dTo as date, nTop as numeric) as array clas
     endIf
 return aRows
 
+/*/{Protheus.doc} recentPurchases
+Compras do intervalo, uma linha por nota e produto.
+@type method
+@author TDash
+@since 02/01/2027
+@param dFrom, date, início (D1_DTDIGIT)
+@param dTo, date, fim
+@return array, { { produto, descrição, nota/série, fornecedor, data AAAAMMDD, valor, quantidade }, ... }
+/*/
+method recentPurchases(dFrom as date, dTo as date) as array class TDashComRepository
+    local aRows  := {} as array
+    local cQry   := "" as character
+    local cAlias := "" as character
+    local oQuery as object
+
+    cQry := " SELECT D1.D1_COD PRODUTO, MAX(B1.B1_DESC) DESCRICAO, D1.D1_DOC DOC, D1.D1_SERIE SERIE, MAX(A2.A2_NOME) FORNECEDOR, "
+    cQry += " D1.D1_DTDIGIT DIA, SUM(D1.D1_TOTAL) VALOR, SUM(D1.D1_QUANT) QTD "
+    cQry += ::purchasesFrom(;
+        " LEFT JOIN " + RetSqlName("SB1") + " B1 ON B1.B1_FILIAL = ? AND B1.B1_COD = D1.D1_COD AND B1.D_E_L_E_T_ = ' ' " + ;
+        " LEFT JOIN " + RetSqlName("SA2") + " A2 ON A2.A2_FILIAL = ? AND A2.A2_COD = D1.D1_FORNECE AND A2.A2_LOJA = D1.D1_LOJA AND A2.D_E_L_E_T_ = ' ' ")
+    cQry += " GROUP BY D1.D1_COD, D1.D1_DOC, D1.D1_SERIE, D1.D1_FORNECE, D1.D1_LOJA, D1.D1_DTDIGIT "
+
+    oQuery := tdash.core.TDashQuery():new(cQry)
+    oQuery:setString(1, FWxFilial("SB1"))
+    oQuery:setString(2, FWxFilial("SA2"))
+    oQuery:setString(3, FWxFilial("SF4"))
+    oQuery:setString(4, FWxFilial("SD1"))
+    oQuery:setString(5, DToS(dFrom))
+    oQuery:setString(6, DToS(dTo))
+    if oQuery:open()
+        cAlias := oQuery:getAlias()
+        while !(cAlias)->(Eof())
+            aAdd(aRows, { AllTrim((cAlias)->PRODUTO), AllTrim((cAlias)->DESCRICAO), AllTrim((cAlias)->DOC) + "/" + AllTrim((cAlias)->SERIE), ;
+                AllTrim((cAlias)->FORNECEDOR), (cAlias)->DIA, (cAlias)->VALOR, (cAlias)->QTD })
+            (cAlias)->(DbSkip())
+        endDo
+        oQuery:close()
+    endIf
+return aRows
+
+/*/{Protheus.doc} priceHistory
+Valor e quantidade comprados por dia, antes de dRecent, só dos produtos que tiveram nota de dRecent a dTo.
+@type method
+@author TDash
+@since 02/01/2027
+@param dFrom, date, início do histórico (D1_DTDIGIT)
+@param dRecent, date, início das compras avaliadas; o histórico para na véspera
+@param dTo, date, fim das compras avaliadas
+@return array, { { produto, data AAAAMMDD, valor, quantidade }, ... }, por produto e do dia mais recente para o mais antigo
+/*/
+method priceHistory(dFrom as date, dRecent as date, dTo as date) as array class TDashComRepository
+    local aRows  := {} as array
+    local cQry   := "" as character
+    local cAlias := "" as character
+    local oQuery as object
+
+    cQry := " SELECT D1.D1_COD PRODUTO, D1.D1_DTDIGIT DIA, SUM(D1.D1_TOTAL) VALOR, SUM(D1.D1_QUANT) QTD "
+    cQry += ::purchasesFrom("")
+    cQry += " AND EXISTS (SELECT 1 FROM " + RetSqlName("SD1") + " R WHERE R.D1_FILIAL = ? AND R.D1_COD = D1.D1_COD "
+    cQry += "   AND R.D1_TIPO = 'N' AND R.D1_DTDIGIT BETWEEN ? AND ? AND R.D_E_L_E_T_ = ' ') "
+    cQry += " GROUP BY D1.D1_COD, D1.D1_DTDIGIT ORDER BY D1.D1_COD, D1.D1_DTDIGIT DESC "
+
+    oQuery := tdash.core.TDashQuery():new(cQry)
+    oQuery:setString(1, FWxFilial("SF4"))
+    oQuery:setString(2, FWxFilial("SD1"))
+    oQuery:setString(3, DToS(dFrom))
+    oQuery:setString(4, DToS(DaySub(dRecent, 1)))
+    oQuery:setString(5, FWxFilial("SD1"))
+    oQuery:setString(6, DToS(dRecent))
+    oQuery:setString(7, DToS(dTo))
+    if oQuery:open()
+        cAlias := oQuery:getAlias()
+        while !(cAlias)->(Eof())
+            aAdd(aRows, { AllTrim((cAlias)->PRODUTO), (cAlias)->DIA, (cAlias)->VALOR, (cAlias)->QTD })
+            (cAlias)->(DbSkip())
+        endDo
+        oQuery:close()
+    endIf
+return aRows
+
 /*/{Protheus.doc} purchasesFrom
-FROM/WHERE das compras, com um JOIN opcional de cadastro antes do SF4.
-Binds: [filial do cadastro do JOIN], SF4 filial, SD1 filial, data inicial, data final.
+FROM/WHERE das compras, com JOIN opcional de cadastros antes do SF4.
+Binds: [filial de cada cadastro do JOIN], SF4 filial, SD1 filial, data inicial, data final.
 @type method
 @author TDash
 @since 20/10/2026

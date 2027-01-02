@@ -23,6 +23,8 @@ class TDashFatRepository
     public method revenueByDay(dFrom as date, dTo as date) as array
     public method returnsByDay(dFrom as date, dTo as date) as array
     public method revenueBy(cDimension as character, dFrom as date, dTo as date, nTop as numeric) as array
+    public method salesByCustomerDay(dFrom as date, dTo as date) as array
+    public method returnsByCustomerDay(dFrom as date, dTo as date) as array
     public method backlog() as numeric
     public method backlogItems(nPage as numeric, nPageSize as numeric) as json
     public method resultRows(dFrom as date, dTo as date) as array
@@ -278,6 +280,78 @@ method revenueBy(cDimension as character, dFrom as date, dTo as date, nTop as nu
                 cLabel := "Não informado"
             endIf
             aAdd(aRows, { AllTrim((cAlias)->CHAVE) + AllTrim((cAlias)->LOJA), cLabel, (cAlias)->VALOR })
+            (cAlias)->(DbSkip())
+        endDo
+        oQuery:close()
+    endIf
+return aRows
+
+/*/{Protheus.doc} salesByCustomerDay
+Faturamento bruto por cliente (código e loja) e dia.
+@type method
+@author TDash
+@since 02/01/2027
+@param dFrom, date, início (D2_EMISSAO)
+@param dTo, date, fim
+@return array, { { código/loja, nome, data AAAAMMDD, valor }, ... }, por cliente e em ordem de data
+/*/
+method salesByCustomerDay(dFrom as date, dTo as date) as array class TDashFatRepository
+    local aRows  := {} as array
+    local cQry   := "" as character
+    local cAlias := "" as character
+    local oQuery as object
+
+    cQry := " SELECT D2.D2_CLIENTE CODIGO, D2.D2_LOJA LOJA, MAX(A1.A1_NOME) NOME, D2.D2_EMISSAO DIA, SUM(D2.D2_VALBRUT) VALOR "
+    cQry += ::salesFrom(" LEFT JOIN " + RetSqlName("SA1") + " A1 ON A1.A1_FILIAL = ? AND A1.A1_COD = D2.D2_CLIENTE AND A1.A1_LOJA = D2.D2_LOJA AND A1.D_E_L_E_T_ = ' ' ")
+    cQry += " GROUP BY D2.D2_CLIENTE, D2.D2_LOJA, D2.D2_EMISSAO ORDER BY D2.D2_CLIENTE, D2.D2_LOJA, D2.D2_EMISSAO "
+
+    oQuery := tdash.core.TDashQuery():new(cQry)
+    oQuery:setString(1, FWxFilial("SA1"))
+    oQuery:setString(2, FWxFilial("SF4"))
+    oQuery:setString(3, FWxFilial("SD2"))
+    oQuery:setString(4, DToS(dFrom))
+    oQuery:setString(5, DToS(dTo))
+    if oQuery:open()
+        cAlias := oQuery:getAlias()
+        while !(cAlias)->(Eof())
+            aAdd(aRows, { AllTrim((cAlias)->CODIGO) + "/" + AllTrim((cAlias)->LOJA), AllTrim((cAlias)->NOME), (cAlias)->DIA, (cAlias)->VALOR })
+            (cAlias)->(DbSkip())
+        endDo
+        oQuery:close()
+    endIf
+return aRows
+
+/*/{Protheus.doc} returnsByCustomerDay
+Devoluções por cliente (código e loja) e dia de digitação. Na nota tipo D, o D1_FORNECE traz o cliente.
+@type method
+@author TDash
+@since 02/01/2027
+@param dFrom, date, início (D1_DTDIGIT)
+@param dTo, date, fim
+@return array, { { código/loja, data AAAAMMDD, valor }, ... }
+/*/
+method returnsByCustomerDay(dFrom as date, dTo as date) as array class TDashFatRepository
+    local aRows  := {} as array
+    local cQry   := "" as character
+    local cAlias := "" as character
+    local oQuery as object
+
+    cQry := " SELECT D1.D1_FORNECE CODIGO, D1.D1_LOJA LOJA, D1.D1_DTDIGIT DIA, SUM(D1.D1_TOTAL + D1.D1_VALIPI + D1.D1_ICMSRET) VALOR "
+    cQry += " FROM " + RetSqlName("SD1") + " D1 "
+    cQry += " WHERE D1.D1_FILIAL = ? "
+    cQry += " AND D1.D1_TIPO = 'D' "
+    cQry += " AND D1.D1_DTDIGIT BETWEEN ? AND ? "
+    cQry += " AND D1.D_E_L_E_T_ = ' ' "
+    cQry += " GROUP BY D1.D1_FORNECE, D1.D1_LOJA, D1.D1_DTDIGIT "
+
+    oQuery := tdash.core.TDashQuery():new(cQry)
+    oQuery:setString(1, FWxFilial("SD1"))
+    oQuery:setString(2, DToS(dFrom))
+    oQuery:setString(3, DToS(dTo))
+    if oQuery:open()
+        cAlias := oQuery:getAlias()
+        while !(cAlias)->(Eof())
+            aAdd(aRows, { AllTrim((cAlias)->CODIGO) + "/" + AllTrim((cAlias)->LOJA), (cAlias)->DIA, (cAlias)->VALOR })
             (cAlias)->(DbSkip())
         endDo
         oQuery:close()

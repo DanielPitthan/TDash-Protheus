@@ -167,7 +167,7 @@ lojas). A busca é `list/fin.party_search?type&search`. Regras: [`10-catalogo-de
 - **Rotas:** `/tdash/v1/fat/...`, com `x-erp-module: FAT`.
 - **Abas no app:** Vendas · Resultado · Carteira · Rankings.
 - **Fontes:** `src/fat/tdash.fat.api.tlpp`, `src/fat/tdash.fat.repository.tlpp`, `src/fat/tdash.fat.result.tlpp`
-  (conta do resultado).
+  (conta do resultado), `src/fat/tdash.fat.customers.tlpp` (devoluções fora do padrão e clientes parando de comprar).
 
 ### Catálogo
 
@@ -180,6 +180,8 @@ lojas). A busca é `list/fin.party_search?type&search`. Regras: [`10-catalogo-de
 | `fat.returns` | kpi | Devoluções | `BRL` | `down_is_good` | 30 min |
 | `fat.target_attainment` | kpi | Meta x realizado | `PCT` | `up_is_good` | 30 min |
 | `fat.backlog` | kpi, list | Carteira de pedidos | `BRL` | `up_is_good` | 5 min |
+| `fat.return_anomalies` | kpi, list | Devoluções fora do padrão | `COUNT` | `down_is_good` | 30 min |
+| `fat.quiet_customers` | kpi, list | Clientes que estão parando de comprar | `COUNT` | `down_is_good` | 30 min |
 | `fat.top_customers` | breakdown | Maiores clientes | `BRL` | `neutral` | 30 min |
 | `fat.top_products` | breakdown | Produtos mais vendidos | `BRL` | `neutral` | 30 min |
 | `fat.by_seller` | breakdown | Faturamento por vendedor | `BRL` | `neutral` | 30 min |
@@ -207,6 +209,8 @@ ajuste "Usar CBS/IBS no lugar de PIS/COFINS" do app (não há parâmetro no Prot
 - **Carteira:** `kpis` de `fat.backlog` (`compare=none`) e lista `fat.backlog`.
 - **Vendas, no mês corrente:** `breakdown` de `fat.month_forecast` (`TDashFatForecast`, em `tdash.fat.forecast.tlpp`). API
   sem ela responde `404` e o app não mostra o quadro.
+- **Vendas, avisos:** `kpis` de `fat.quiet_customers` e `fat.return_anomalies` em chamada separada (`compare=none`; API sem
+  eles responde `404` e o app não mostra os cartões) e a lista de cada um.
 - **Rankings:** `breakdown` de `fat.top_customers`, `fat.top_products`, `fat.by_seller` (top 10) e `fat.by_state`
   (top 27).
 
@@ -218,6 +222,7 @@ ajuste "Usar CBS/IBS no lugar de PIS/COFINS" do app (não há parâmetro no Prot
 | Devoluções (notas de entrada tipo D, valor bruto) | `TDashFatRepository:returns` e `returnsByDay` |
 | Meta de vendas (SCT) | `TDashFatRepository:target` |
 | Carteira de pedidos (itens em aberto) | `TDashFatRepository:backlogWhere` |
+| Devoluções fora do padrão e clientes que estão parando de comprar | `tdash.fat.customers.tlpp` |
 | Quebras por cliente, produto, vendedor e UF | `TDashFatRepository:revenueBy` |
 | Resultado: venda, custo, venda sem custo e impostos por dia (vendas e devoluções); CBS e IBS da F2D pela regra F2B | `TDashFatRepository:resultRows` e `reformTaxes` |
 | Resultado: lucro bruto, impostos (PIS/COFINS ou CBS/IBS), lucro líquido, custo incompleto (> 2% sem custo, sem contar TES que não movimenta estoque) | `tdash.fat.u_resultSum`, `u_resultMonths`, `u_taxItems` (testadas) |
@@ -227,10 +232,10 @@ ajuste "Usar CBS/IBS no lugar de PIS/COFINS" do app (não há parâmetro no Prot
 | Método | O que faz |
 |---|---|
 | `getCatalog()` | GET /tdash/v1/fat/catalog |
-| `getKpis()` | GET /tdash/v1/fat/kpis?ids=a,b&dateFrom=AAAAMMDD&dateTo=AAAAMMDD&compare=none\|prev\|yoy Indicadores de período aceitam comparação; a carteira (fat.backlog) é posição de hoje |
+| `getKpis()` | GET /tdash/v1/fat/kpis?ids=a,b&dateFrom=AAAAMMDD&dateTo=AAAAMMDD&compare=none\|prev\|yoy Indicadores de período aceitam comparação; `fat.backlog`, `fat.return_anomalies` e `fat.quiet_customers` são posição de hoje |
 | `getSeries()` | GET /tdash/v1/fat/series/fat.revenue?dateFrom&dateTo&grain=day\|week\|month Séries "revenue" (faturamento bruto) e "returns" (devoluções) no período |
 | `getBreakdown()` | GET /tdash/v1/fat/breakdown/:id?top=10&dateFrom&dateTo Rankings de faturamento por cliente, produto, vendedor e UF |
-| `getList()` | GET /tdash/v1/fat/list/fat.backlog?page=1&pageSize=20 Itens da carteira de pedidos, pela data de entrega |
+| `getList()` | GET /tdash/v1/fat/list/:id?page=1&pageSize=20 `fat.backlog` (itens da carteira, pela data de entrega), `fat.return_anomalies` e `fat.quiet_customers` |
 | `kpiValue(cId as character, dFrom as date, dTo as date) as numeric` | Calcula o valor de um cartão |
 | `resultRows(dFrom as date, dTo as date) as array` | Linhas do resultado do período, guardadas para os cartões da mesma requisição |
 | `readRegime(oRequest as object, oHelper as object) as logical` | Lê `taxRegime` (current ou reform); responde 400 quando é inválido |
@@ -246,6 +251,8 @@ ajuste "Usar CBS/IBS no lugar de PIS/COFINS" do app (não há parâmetro no Prot
 | `target(dFrom as date, dTo as date) as numeric` | Meta de vendas do período (SCT) |
 | `revenueByDay(dFrom as date, dTo as date) as array` | Faturamento bruto por dia de emissão |
 | `returnsByDay(dFrom as date, dTo as date) as array` | Devoluções por dia de digitação |
+| `salesByCustomerDay(dFrom as date, dTo as date) as array` | Faturamento bruto por cliente (código e loja) e dia |
+| `returnsByCustomerDay(dFrom as date, dTo as date) as array` | Devoluções por cliente (código e loja) e dia de digitação |
 | `revenueBy(cDimension as character, dFrom as date, dTo as date, nTop as numeric) as array` | Faturamento bruto agrupado por cliente, produto, vendedor ou UF, do maior para o menor |
 | `backlog() as numeric` | Carteira de pedidos: saldo (C6_QTDVEN - C6_QTDEMP - C6_QTDENT) x C6_PRCVEN dos itens em aberto (regra confirmada: encerrado quando C6_BLQ = 'R', faturado >= vendido ou saldo zero) |
 | `backlogItems(nPage as numeric, nPageSize as numeric) as json` | Itens da carteira, pela data de entrega, paginados |
@@ -261,7 +268,7 @@ ajuste "Usar CBS/IBS no lugar de PIS/COFINS" do app (não há parâmetro no Prot
 
 - **Rotas:** `/tdash/v1/com/...`, com `x-erp-module: COM`.
 - **Abas no app:** Compras · Pedidos · Solicitações · Acompanhamento.
-- **Fontes:** `src/com/tdash.com.api.tlpp`, `src/com/tdash.com.repository.tlpp`, `src/com/tdash.com.rules.tlpp` (fator de moeda), `src/com/tdash.com.trace.tlpp` (acompanhamento).
+- **Fontes:** `src/com/tdash.com.api.tlpp`, `src/com/tdash.com.repository.tlpp`, `src/com/tdash.com.rules.tlpp` (fator de moeda), `src/com/tdash.com.trace.tlpp` (acompanhamento), `src/com/tdash.com.anomaly.tlpp` (preços fora do padrão).
 
 ### Catálogo
 
@@ -272,6 +279,7 @@ ajuste "Usar CBS/IBS no lugar de PIS/COFINS" do app (não há parâmetro no Prot
 | `com.po_late` | kpi, list | Pedidos com entrega atrasada | `BRL` | `down_is_good` | 5 min |
 | `com.po_awaiting_approval` | kpi, list | Pedidos aguardando aprovação | `BRL` | `down_is_good` | 5 min |
 | `com.pr_pending` | kpi, list | Itens de solicitação pendentes | `COUNT` | `down_is_good` | 5 min |
+| `com.price_anomalies` | kpi, list | Preços fora do padrão | `COUNT` | `down_is_good` | 30 min |
 | `com.lead_time_request` | kpi | Prazo solicitação até pedido | `DAYS` | `down_is_good` | 12 h |
 | `com.lead_time_delivery` | kpi | Prazo pedido até entrega | `DAYS` | `down_is_good` | 12 h |
 | `com.top_suppliers` | breakdown | Maiores fornecedores | `BRL` | `neutral` | 30 min |
@@ -290,6 +298,7 @@ ajuste "Usar CBS/IBS no lugar de PIS/COFINS" do app (não há parâmetro no Prot
   - série `com.purchases` (série `purchases`);
   - `breakdown` de `com.top_suppliers`;
   - série `com.price_evolution` (últimos 6 meses, mensal, uma série por produto).
+  - `kpis` de `com.price_anomalies` em chamada separada (API sem ele responde `404` e o app não mostra o cartão) e a lista.
 - **Pedidos:**
   - `kpis`: `com.po_open`, `com.po_late`, `com.po_awaiting_approval`, `com.lead_time_delivery`;
   - listas dos três primeiros.
@@ -335,6 +344,8 @@ ajuste "Usar CBS/IBS no lugar de PIS/COFINS" do app (não há parâmetro no Prot
 | `leadTimeDelivery(dFrom as date, dTo as date) as numeric` | Prazo médio (dias) entre o pedido (C7_EMISSAO) e a entrada da nota (D1_DTDIGIT), para notas digitadas no período e amarradas a pedido |
 | `topSuppliers(dFrom as date, dTo as date) as array` | Valor comprado por fornecedor no período, do maior para o menor |
 | `priceEvolution(dFrom as date, dTo as date, nTop as numeric) as array` | Preço médio ponderado (valor / quantidade) dos nTop produtos mais comprados no período, por dia de digitação |
+| `recentPurchases(dFrom as date, dTo as date) as array` | Compras do intervalo, uma linha por nota e produto |
+| `priceHistory(dFrom as date, dRecent as date, dTo as date) as array` | Valor e quantidade por dia, antes de `dRecent`, dos produtos comprados de `dRecent` a `dTo` |
 | `purchasesFrom(cJoin as character) as character` | FROM/WHERE das compras, com um JOIN opcional de cadastro antes do SF4 |
 | `ordersWhere(cScope as character) as character` | WHERE dos pedidos em aberto por escopo |
 | `bindOrders(oQuery as object, nStart as numeric, cScope as character, dToday as date)` | Binds de ordersWhere a partir da posição nStart |
@@ -438,7 +449,7 @@ ajuste "Usar CBS/IBS no lugar de PIS/COFINS" do app (não há parâmetro no Prot
 - **Rotas:** `/tdash/v1/pcp/...`, com `x-erp-module: PCP`.
 - **Abas no app:** Visão geral · OPs · Apontamentos · Matéria-prima.
 - **Fontes:** `src/pcp/tdash.pcp.api.tlpp`, `src/pcp/tdash.pcp.repository.tlpp`, `src/pcp/tdash.pcp.time.tlpp`,
-  `src/pcp/tdash.pcp.material.tlpp`.
+  `src/pcp/tdash.pcp.material.tlpp`, `src/pcp/tdash.pcp.anomaly.tlpp` (perdas fora do padrão).
 
 ### Catálogo
 
@@ -450,6 +461,7 @@ ajuste "Usar CBS/IBS no lugar de PIS/COFINS" do app (não há parâmetro no Prot
 | `pcp.plan_attainment` | kpi | Atingimento do plano | `PCT` | `up_is_good` | 30 min |
 | `pcp.production_daily` | series | Produção | `QTY` | `up_is_good` | 5 min |
 | `pcp.losses` | kpi, series | Perdas na produção | `PCT` | `down_is_good` | 30 min |
+| `pcp.loss_anomalies` | kpi, list | Perdas fora do padrão | `COUNT` | `down_is_good` | 30 min |
 | `pcp.hours_by_resource` | breakdown | Horas por recurso | `HOURS` | `neutral` | 12 h |
 | `pcp.hours` | kpi, series | Horas apontadas | `HOURS` | `neutral` | 30 min |
 | `pcp.productivity` | breakdown | Produção por hora | `PER_HOUR` | `up_is_good` | 30 min |
@@ -468,6 +480,7 @@ ajuste "Usar CBS/IBS no lugar de PIS/COFINS" do app (não há parâmetro no Prot
 - **Visão geral:**
   - `kpis`: `pcp.plan_attainment`, `pcp.losses`, `pcp.po_open`, `pcp.po_late`;
   - séries `pcp.production_daily` (série `production`) e `pcp.losses` (série `losses`).
+  - `kpis` de `pcp.loss_anomalies` em chamada separada (API sem ele responde `404` e o app não mostra o cartão) e a lista.
 - **OPs:** `kpis` de `pcp.po_late`, `pcp.po_open`, `pcp.po_closed`; lista `pcp.po_late`.
 - **Apontamentos:**
   - `kpis`: `pcp.hours`; série `pcp.hours` (séries `productive` e `unproductive`, barras empilhadas);
@@ -518,6 +531,7 @@ ajuste "Usar CBS/IBS no lugar de PIS/COFINS" do app (não há parâmetro no Prot
 | `planTotals(dFrom as date, dTo as date) as array` | Quantidade planejada (C2_QUANT) e produzida (C2_QUJE) das OPs firmes com entrega prevista no período |
 | `productionTotals(dFrom as date, dTo as date) as array` | Quantidade produzida (D3_QUANT) e perdida (D3_PERDA) nos apontamentos de produção do período |
 | `productionByDay(dFrom as date, dTo as date) as array` | Produção e perda por dia de emissão |
+| `productLosses(dFrom as date, dTo as date) as array` | Produção e perda apontadas por produto e dia |
 | `topProducts(dFrom as date, dTo as date) as array` | Produtos mais produzidos no período, do maior para o menor |
 | `hoursByResource(dFrom as date, dTo as date) as array` | Horas apontadas por recurso na SH6 no período (produtivas e improdutivas) |
 | `timeEntries(dFrom as date, dTo as date) as array` | Apontamentos da SH6 somados por dia, recurso e tipo: { dia, recurso, rótulo, produtiva, horas, quantidade } |
@@ -531,7 +545,7 @@ ajuste "Usar CBS/IBS no lugar de PIS/COFINS" do app (não há parâmetro no Prot
 | `bindClosed(oQuery as object, dFrom as date, dTo as date)` | Binds de closedJoin (posições 1 a 3) |
 | `mergeOrders(oQuery as object, aOrders as array, jIndex as json, cKey as character)` | Soma o resultado de uma consulta agrupada por OP no campo de cada OP |
 
-### Regras puras (`tdash.pcp.time.tlpp` e `tdash.pcp.material.tlpp`)
+### Regras puras (`tdash.pcp.time.tlpp`, `tdash.pcp.material.tlpp` e `tdash.pcp.anomaly.tlpp`)
 
 | Função | O que faz |
 |---|---|
@@ -540,6 +554,7 @@ ajuste "Usar CBS/IBS no lugar de PIS/COFINS" do app (não há parâmetro no Prot
 | `u_materialTotals(aOrders as array) as json` | Soma produzido, empenhado e consumido das OPs e calcula perda e devolvido |
 | `u_materialCounts(jOrder as json) as logical` | Diz se a OP entra no balanço (tem empenho ou consumo comparável) |
 | `u_lossRate(nLoss as numeric, nConsumed as numeric) as numeric` | Perda em percentual do consumido |
+| `u_lossAnomalies(aDays as array, dToday as date) as array` | Produtos com perda fora do padrão (`tdash.pcp.anomaly.tlpp`) |
 
 ## Livros Fiscais — `FIS`
 
@@ -734,7 +749,7 @@ Os itens trazem `level`, `kind` e `previous`, e a resposta traz `warnings`, `dat
 
 - **Rotas:** `/tdash/v1/gpe/...`, com `x-erp-module: GPE`.
 - **Abas no app:** Quadro · Folha · Afastamentos.
-- **Fontes:** `src/gpe/tdash.gpe.api.tlpp`, `src/gpe/tdash.gpe.repository.tlpp`, `src/gpe/tdash.gpe.rules.tlpp`.
+- **Fontes:** `src/gpe/tdash.gpe.api.tlpp`, `src/gpe/tdash.gpe.repository.tlpp`, `src/gpe/tdash.gpe.rules.tlpp`, `src/gpe/tdash.gpe.anomaly.tlpp` (horas extras fora do padrão).
 
 ### Catálogo
 
@@ -750,6 +765,7 @@ Os itens trazem `level`, `kind` e `previous`, e a resposta traz `warnings`, `dat
 | `gpe.payroll_by_cc` | breakdown | Folha por centro de custo | `BRL` | `neutral` | 12 h |
 | `gpe.overtime` | kpi, series | Horas extras | `BRL` | `down_is_good` | 12 h |
 | `gpe.overtime_hours` | kpi | Horas extras (horas) | `HOURS` | `down_is_good` | 12 h |
+| `gpe.overtime_anomalies` | kpi, list | Horas extras fora do padrão | `COUNT` | `down_is_good` | 12 h |
 | `gpe.demographics` | breakdown | Perfil do quadro | `COUNT` | `neutral` | 12 h |
 | `gpe.payroll_codes` | list | Verbas de provento | `COUNT` | `neutral` | 12 h |
 
@@ -767,6 +783,7 @@ No RH, os cartões são calculados pelo método privado `kpi`, que devolve o JSO
     escolheu as verbas);
   - séries `gpe.payroll` e `gpe.overtime` (12 meses);
   - `breakdown` de `gpe.payroll_by_cc`.
+  - `kpis` e lista de `gpe.overtime_anomalies`, com `overtimeCodes`, em chamada separada (API sem ele responde `404`).
 - **Afastamentos:** `kpis` e `breakdown` de `gpe.absenteeism`.
 - **Configurações:** lista `gpe.payroll_codes` (até 10 páginas de 100) para escolher as verbas de hora extra.
 
@@ -829,6 +846,7 @@ No RH, os cartões são calculados pelo método privado `kpi`, que devolve o JSO
 | `payrollByCc(cFrom as character, cTo as character) as array` | Folha (proventos) por centro de custo do lançamento |
 | `overtime(aCodes as array, cFrom as character, cTo as character) as array` | Horas extras das verbas escolhidas pelo usuário, nas competências |
 | `overtimeByMonth(aCodes as array, cFrom as character, cTo as character) as array` | Valor das horas extras por competência |
+| `overtimeByCc(aCodes as array, cFrom as character, cTo as character) as array` | Valor das horas extras por centro de custo do lançamento e competência |
 | `countCodes(aCodes as array) as numeric` | Quantas das verbas informadas existem na SRV da filial |
 | `payrollCodes(nPage as numeric, nPageSize as numeric) as json` | Verbas de provento cadastradas (para o usuário escolher as de hora extra), paginadas |
 | `activeWhere() as character` | WHERE dos ativos na data (alias RA) |
@@ -839,10 +857,10 @@ No RH, os cartões são calculados pelo método privado `kpi`, que devolve o JSO
 | `static codeList(cValue as character) as array` | Lista "A,B,C" de um parâmetro em array; nunca vazia (um NOT IN vazio quebraria o SQL) |
 | `static movementFrom(cEvent as character) as character` | FROM/WHERE de admissões ou desligamentos |
 | `static bindMovement(oQuery as object, aCategories as array, dFrom as date, dTo as date)` | Binds de movementFrom |
-| `static overtimeFrom() as character` | FROM/WHERE das horas extras |
-| `static bindOvertime(oQuery as object, aCodes as array, aRoutines as array, cFrom as character, cTo as character)` | Binds de overtimeFrom |
+| `static overtimeFrom(cJoin as character) as character` | FROM/WHERE das horas extras, com JOIN opcional de cadastro |
+| `static bindOvertime(oQuery as object, nFirst as numeric, aCodes as array, aRoutines as array, cFrom as character, cTo as character)` | Binds de overtimeFrom a partir da posição indicada |
 
-### Regras puras (`tdash.gpe.rules.tlpp`)
+### Regras puras (`tdash.gpe.rules.tlpp` e `tdash.gpe.anomaly.tlpp`)
 
 | Função | O que faz |
 |---|---|
@@ -854,3 +872,4 @@ No RH, os cartões são calculados pelo método privado `kpi`, que devolve o JSO
 | `u_monthShift(cMonth as character, nDelta as numeric) as character` | Soma (ou subtrai) meses de uma competência AAAAMM |
 | `u_payrollMonths(cFrom as character, cTo as character, cLast as character, cCompare as character) as array` | Competências da folha |
 | `u_monthLabel(cFrom as character, cTo as character) as character` | Rótulo de competências: "set/2026" ou "jul/2026 a set/2026" |
+| `u_overtimeAnomalies(aRows as array, cMonth as character, nMin as numeric) as array` | Centros de custo com hora extra fora do padrão (`tdash.gpe.anomaly.tlpp`) |

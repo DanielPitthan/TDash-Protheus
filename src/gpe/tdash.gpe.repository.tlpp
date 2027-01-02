@@ -33,6 +33,7 @@ class TDashGpeRepository
     public method payrollByCc(cFrom as character, cTo as character) as array
     public method overtime(aCodes as array, cFrom as character, cTo as character) as array
     public method overtimeByMonth(aCodes as array, cFrom as character, cTo as character) as array
+    public method overtimeByCc(aCodes as array, cFrom as character, cTo as character) as array
     public method countCodes(aCodes as array) as numeric
     public method payrollCodes(nPage as numeric, nPageSize as numeric) as json
 
@@ -382,8 +383,8 @@ method overtime(aCodes as array, cFrom as character, cTo as character) as array 
 
     oQuery := tdash.core.TDashQuery():new(;
         " SELECT SUM(RD.RD_VALOR) TOTAL, SUM(CASE WHEN RD.RD_TIPO1 = 'H' THEN RD.RD_HORAS ELSE 0 END) HORAS, " + ;
-        " COUNT(DISTINCT RD.RD_MAT) PESSOAS " + overtimeFrom())
-    bindOvertime(oQuery, aCodes, ::aRoutines, cFrom, cTo)
+        " COUNT(DISTINCT RD.RD_MAT) PESSOAS " + overtimeFrom(""))
+    bindOvertime(oQuery, 1, aCodes, ::aRoutines, cFrom, cTo)
     if oQuery:open()
         aTotal := { ::numberOf(oQuery:getAlias(), "TOTAL"), ::numberOf(oQuery:getAlias(), "HORAS"), ::numberOf(oQuery:getAlias(), "PESSOAS") }
         oQuery:close()
@@ -406,13 +407,51 @@ method overtimeByMonth(aCodes as array, cFrom as character, cTo as character) as
     local oQuery as object
 
     oQuery := tdash.core.TDashQuery():new(;
-        " SELECT RD.RD_DATARQ MES, SUM(RD.RD_VALOR) TOTAL, COUNT(DISTINCT RD.RD_MAT) PESSOAS " + overtimeFrom() + ;
+        " SELECT RD.RD_DATARQ MES, SUM(RD.RD_VALOR) TOTAL, COUNT(DISTINCT RD.RD_MAT) PESSOAS " + overtimeFrom("") + ;
         " GROUP BY RD.RD_DATARQ ORDER BY RD.RD_DATARQ ")
-    bindOvertime(oQuery, aCodes, ::aRoutines, cFrom, cTo)
+    bindOvertime(oQuery, 1, aCodes, ::aRoutines, cFrom, cTo)
     if oQuery:open()
         cAlias := oQuery:getAlias()
         while !(cAlias)->(Eof())
             aAdd(aRows, { AllTrim((cAlias)->MES), (cAlias)->TOTAL, (cAlias)->PESSOAS })
+            (cAlias)->(DbSkip())
+        endDo
+        oQuery:close()
+    endIf
+return aRows
+
+/*/{Protheus.doc} overtimeByCc
+Valor das horas extras por centro de custo do lançamento e competência.
+@type method
+@author TDash
+@since 02/01/2027
+@param aCodes, array, verbas (RV_COD)
+@param cFrom, character, primeira competência (AAAAMM)
+@param cTo, character, última competência (AAAAMM)
+@return array, { { centro de custo, descrição, competência AAAAMM, valor, pessoas }, ... }
+/*/
+method overtimeByCc(aCodes as array, cFrom as character, cTo as character) as array class TDashGpeRepository
+    local aRows  := {} as array
+    local cAlias := "" as character
+    local cKey   := "" as character
+    local cLabel := "" as character
+    local oQuery as object
+
+    oQuery := tdash.core.TDashQuery():new(;
+        " SELECT RD.RD_CC CHAVE, MAX(CTT.CTT_DESC01) NOME, RD.RD_DATARQ MES, SUM(RD.RD_VALOR) TOTAL, COUNT(DISTINCT RD.RD_MAT) PESSOAS " + ;
+        overtimeFrom(" LEFT JOIN " + RetSqlName("CTT") + " CTT ON CTT.CTT_FILIAL = ? AND CTT.CTT_CUSTO = RD.RD_CC AND CTT.D_E_L_E_T_ = ' ' ") + ;
+        " GROUP BY RD.RD_CC, RD.RD_DATARQ ")
+    oQuery:setString(1, FWxFilial("CTT"))
+    bindOvertime(oQuery, 2, aCodes, ::aRoutines, cFrom, cTo)
+    if oQuery:open()
+        cAlias := oQuery:getAlias()
+        while !(cAlias)->(Eof())
+            cKey   := AllTrim((cAlias)->CHAVE)
+            cLabel := AllTrim((cAlias)->NOME)
+            if Empty(cKey)
+                cLabel := "Sem centro de custo"
+            endIf
+            aAdd(aRows, { cKey, cLabel, AllTrim((cAlias)->MES), (cAlias)->TOTAL, (cAlias)->PESSOAS })
             (cAlias)->(DbSkip())
         endDo
         oQuery:close()
@@ -634,16 +673,19 @@ static function bindMovement(oQuery as object, aCategories as array, dFrom as da
 return
 
 /*/{Protheus.doc} overtimeFrom
-FROM/WHERE das horas extras. Binds: filial, competência inicial, final, verbas, roteiros (ver bindOvertime).
+FROM/WHERE das horas extras, com JOIN opcional de cadastro. Binds: [filial do cadastro do JOIN], filial, competência inicial,
+final, verbas, roteiros (ver bindOvertime).
 @type static function
 @author TDash
 @since 21/10/2026
+@param cJoin, character, JOIN adicional (ou vazio)
 @return character, cláusulas
 /*/
-static function overtimeFrom() as character
+static function overtimeFrom(cJoin as character) as character
     local cFrom := "" as character
 
     cFrom := " FROM " + RetSqlName("SRD") + " RD "
+    cFrom += cJoin
     cFrom += " WHERE RD.RD_FILIAL = ? "
     cFrom += " AND RD.RD_DATARQ BETWEEN ? AND ? "
     cFrom += " AND RD.RD_PD IN (?) "
@@ -652,15 +694,21 @@ static function overtimeFrom() as character
 return cFrom
 
 /*/{Protheus.doc} bindOvertime
-Binds de overtimeFrom.
+Binds de overtimeFrom a partir da posição indicada.
 @type static function
 @author TDash
 @since 21/10/2026
+@param oQuery, object, consulta
+@param nFirst, numeric, posição do primeiro bind (a filial do SRD)
+@param aCodes, array, verbas
+@param aRoutines, array, roteiros excluídos
+@param cFrom, character, primeira competência (AAAAMM)
+@param cTo, character, última competência (AAAAMM)
 /*/
-static function bindOvertime(oQuery as object, aCodes as array, aRoutines as array, cFrom as character, cTo as character)
-    oQuery:setString(1, FWxFilial("SRD"))
-    oQuery:setString(2, cFrom)
-    oQuery:setString(3, cTo)
-    oQuery:setIn(4, aCodes)
-    oQuery:setIn(5, aRoutines)
+static function bindOvertime(oQuery as object, nFirst as numeric, aCodes as array, aRoutines as array, cFrom as character, cTo as character)
+    oQuery:setString(nFirst, FWxFilial("SRD"))
+    oQuery:setString(nFirst + 1, cFrom)
+    oQuery:setString(nFirst + 2, cTo)
+    oQuery:setIn(nFirst + 3, aCodes)
+    oQuery:setIn(nFirst + 4, aRoutines)
 return

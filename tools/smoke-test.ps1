@@ -90,6 +90,9 @@ $calls = @(
     @{ Name = "24c-fat-resultado-reforma";   Module = "FAT"; Path = "fat/kpis?ids=fat.net_profit,fat.taxes&dateFrom=$monthStart&dateTo=$todayText&compare=none&taxRegime=reform"; Tenant = $true },
     @{ Name = "24d-fat-resultado-serie";     Module = "FAT"; Path = "fat/series/fat.result?grain=month&dateFrom=$sixMonthsStart&dateTo=$todayText"; Tenant = $true },
     @{ Name = "24e-fat-impostos-por-tipo";   Module = "FAT"; Path = "fat/breakdown/fat.taxes_by_type?dateFrom=$monthStart&dateTo=$todayText"; Tenant = $true },
+    @{ Name = "24g-fat-avisos";              Module = "FAT"; Path = "fat/kpis?ids=fat.return_anomalies,fat.quiet_customers&dateFrom=$monthStart&dateTo=$todayText&compare=none"; Tenant = $true },
+    @{ Name = "24h-fat-devolucoes-fora";     Module = "FAT"; Path = "fat/list/fat.return_anomalies?page=1&pageSize=5"; Tenant = $true },
+    @{ Name = "24i-fat-clientes-parando";    Module = "FAT"; Path = "fat/list/fat.quiet_customers?page=1&pageSize=5"; Tenant = $true },
     @{ Name = "24f-fat-previsao-mes"; Module = "FAT"; Path = "fat/breakdown/fat.month_forecast"; Tenant = $true },
     @{ Name = "25-com-kpis";                 Module = "COM"; Path = "com/kpis?ids=com.purchases,com.po_open,com.po_late,com.po_awaiting_approval,com.pr_pending,com.lead_time_request,com.lead_time_delivery&dateFrom=$monthStart&dateTo=$todayText&compare=prev"; Tenant = $true },
     @{ Name = "26-com-serie-compras";        Module = "COM"; Path = "com/series/com.purchases?grain=day&dateFrom=$monthStart&dateTo=$todayText"; Tenant = $true },
@@ -100,6 +103,8 @@ $calls = @(
     @{ Name = "30b-com-acompanhamento";      Module = "COM"; Path = "com/kpis?ids=com.trace_requested,com.trace_ordered,com.trace_delivered,com.trace_unordered&dateFrom=$monthStart&dateTo=$todayText&compare=prev"; Tenant = $true },
     @{ Name = "30c-com-acompanhamento-serie"; Module = "COM"; Path = "com/series/com.trace?grain=month&dateFrom=$sixMonthsStart&dateTo=$todayText"; Tenant = $true },
     @{ Name = "30d-com-acompanhamento-itens"; Module = "COM"; Path = "com/list/com.trace_items?page=1&pageSize=5&dateFrom=$monthStart&dateTo=$todayText"; Tenant = $true },
+    @{ Name = "30e-com-precos-fora";         Module = "COM"; Path = "com/kpis?ids=com.price_anomalies&dateFrom=$monthStart&dateTo=$todayText&compare=none"; Tenant = $true },
+    @{ Name = "30f-com-precos-fora-lista";   Module = "COM"; Path = "com/list/com.price_anomalies?page=1&pageSize=5"; Tenant = $true },
     @{ Name = "31-est-catalog";              Module = "EST"; Path = "est/catalog";                                   Tenant = $true },
     @{ Name = "32-est-kpis";                 Module = "EST"; Path = "est/kpis?ids=est.stock_value,est.below_reorder,est.coverage_days,est.turnover,est.no_movement,est.lots_expiring,est.cogs&dateFrom=$monthStart&dateTo=$todayText&compare=prev"; Tenant = $true },
     @{ Name = "33-est-valor-por-armazem";    Module = "EST"; Path = "est/breakdown/est.stock_value?dimension=local&top=5";  Tenant = $true },
@@ -126,6 +131,8 @@ $calls = @(
     @{ Name = "48d-pcp-perda-por-produto";   Module = "PCP"; Path = "pcp/breakdown/pcp.material_loss_by_product?top=5&dateFrom=$monthStart&dateTo=$todayText"; Tenant = $true },
     @{ Name = "48e-pcp-materia-prima-ops";   Module = "PCP"; Path = "pcp/list/pcp.material_orders?page=1&pageSize=5&dateFrom=$monthStart&dateTo=$todayText"; Tenant = $true },
     @{ Name = "49-pcp-ops-atrasadas";        Module = "PCP"; Path = "pcp/list/pcp.po_late?page=1&pageSize=5";       Tenant = $true },
+    @{ Name = "49a-pcp-perdas-fora";         Module = "PCP"; Path = "pcp/kpis?ids=pcp.loss_anomalies&dateFrom=$monthStart&dateTo=$todayText&compare=none"; Tenant = $true },
+    @{ Name = "49b-pcp-perdas-fora-lista";   Module = "PCP"; Path = "pcp/list/pcp.loss_anomalies?page=1&pageSize=5"; Tenant = $true },
     @{ Name = "50-pcp-indicador-inexistente"; Module = "PCP"; Path = "pcp/kpis?ids=pcp.nao_existe";                 Tenant = $true },
     @{ Name = "51-fis-catalog";              Module = "FIS"; Path = "fis/catalog";                                   Tenant = $true },
     @{ Name = "52-fis-kpis";                 Module = "FIS"; Path = "fis/kpis?ids=fis.icms_balance,fis.ipi_balance,fis.pis_cofins,fis.iss,fis.icms_st,fis.difal,fis.cancelled&dateFrom=$monthStart&dateTo=$todayText&compare=prev"; Tenant = $true },
@@ -189,6 +196,8 @@ if ($SupplierCode) {
 if ($OvertimeCodes) {
     $calls += ,@{ Name = "78-gpe-horas-extras";       Module = "GPE"; Path = "gpe/kpis?ids=gpe.overtime,gpe.overtime_hours&dateFrom=$monthStart&dateTo=$todayText&compare=prev&overtimeCodes=$OvertimeCodes"; Tenant = $true }
     $calls += ,@{ Name = "79-gpe-horas-extras-serie"; Module = "GPE"; Path = "gpe/series/gpe.overtime?grain=month&dateFrom=$sixMonthsStart&dateTo=$todayText&overtimeCodes=$OvertimeCodes"; Tenant = $true }
+    $calls += ,@{ Name = "79a-gpe-horas-extras-fora"; Module = "GPE"; Path = "gpe/kpis?ids=gpe.overtime_anomalies&dateFrom=$monthStart&dateTo=$todayText&compare=none&overtimeCodes=$OvertimeCodes"; Tenant = $true }
+    $calls += ,@{ Name = "79b-gpe-horas-extras-fora-lista"; Module = "GPE"; Path = "gpe/list/gpe.overtime_anomalies?page=1&pageSize=5&overtimeCodes=$OvertimeCodes"; Tenant = $true }
 }
 
 # Painéis personalizados de exemplo (09-painel-personalizado.md); filtre com -Module CUSTOM

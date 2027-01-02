@@ -51,8 +51,10 @@ administrativo@azsistemas.tech.
 | `src/fat/tdash.fat.api.tlpp` | Classe `TDashFatApi`: `GET /tdash/v1/fat/{catalog,kpis,series/:id,breakdown/:id,list/:id}` |
 | `src/fat/tdash.fat.repository.tlpp` | Classe `TDashFatRepository`: SD2, SF2, SF4, SD1, SC6, SCT, SA1, SA3, SB1 |
 | `src/fat/tdash.fat.forecast.tlpp` | Classe `TDashFatForecast`: previsão de fechamento do mês |
+| `src/fat/tdash.fat.customers.tlpp` | `User Function`s das devoluções fora do padrão e dos clientes que estão parando de comprar |
 | `src/com/tdash.com.api.tlpp` | Classe `TDashComApi`: `GET /tdash/v1/com/{catalog,kpis,series/:id,breakdown/:id,list/:id}` |
 | `src/com/tdash.com.repository.tlpp` | Classe `TDashComRepository`: SD1, SF4, SC7, SC1, SA2, SB1 |
+| `src/com/tdash.com.anomaly.tlpp` | `User Function` dos preços de compra fora do padrão |
 | `src/est/tdash.est.api.tlpp` | Classe `TDashEstApi`: `GET /tdash/v1/est/{catalog,kpis,series/:id,breakdown/:id,list/:id}`; lê `MV_TDSEMMV`, `MV_TDVALID` e `MV_TDRUPT` |
 | `src/est/tdash.est.repository.tlpp` | Classe `TDashEstRepository`: SB1, SB2, SB8, SB9, SBM, SC2, SC7, SD2, SD3, SF4 |
 | `src/est/tdash.est.stockout.tlpp` | Classe `TDashEstStockout`: previsão de ruptura por produto |
@@ -61,6 +63,7 @@ administrativo@azsistemas.tech.
 | `src/pcp/tdash.pcp.repository.tlpp` | Classe `TDashPcpRepository`: SC2, SD3, SD4, SH6, SH1, SB1; lê `MV_TPHR` |
 | `src/pcp/tdash.pcp.time.tlpp` | `User Function`s que convertem o tempo da SH6 ("HH:MM", normal ou centesimal) em horas |
 | `src/pcp/tdash.pcp.material.tlpp` | `User Function`s do balanço de matéria-prima (perda, devolvido, OPs fora da conta) |
+| `src/pcp/tdash.pcp.anomaly.tlpp` | `User Function` das perdas fora do padrão |
 | `src/fis/tdash.fis.api.tlpp` | Classe `TDashFisApi`: `GET /tdash/v1/fis/{catalog,kpis,series/:id,breakdown/:id,list/:id}` |
 | `src/fis/tdash.fis.repository.tlpp` | Classe `TDashFisRepository`: SF3 (livro por nota) e SFT (livro por item); F2D e F2E (CBS, IBS e IS) |
 | `src/fis/tdash.fis.ledger.tlpp` | Regras da centralização de débitos e créditos (CBS, IBS e IS no total a partir de jan/2027) |
@@ -72,8 +75,10 @@ administrativo@azsistemas.tech.
 | `src/gpe/tdash.gpe.api.tlpp` | Classe `TDashGpeApi`: `GET /tdash/v1/gpe/{catalog,kpis,series/:id,breakdown/:id,list/:id}`; lê `MV_TDMINGR` |
 | `src/gpe/tdash.gpe.repository.tlpp` | Classe `TDashGpeRepository`: SRA, SR8, RCM, SRD, SRV, CTT, SRJ; lê `MV_TDCATEX` e `MV_TDROTEX` |
 | `src/gpe/tdash.gpe.rules.tlpp` | `User Function`s do RH sem banco: agrupamento da LGPD, faixas, dias de ausência, competências |
+| `src/gpe/tdash.gpe.anomaly.tlpp` | `User Function` das horas extras fora do padrão |
 | `src/core/tdash.core.indicators.tlpp` | `User Function`s comuns: catálogo, cartão, item, ponto, coluna, top N + "Outros" |
 | `src/core/tdash.core.series.tlpp` | `User Function`s de agrupamento das séries (dia, semana, mês) |
+| `src/core/tdash.core.outlier.tlpp` | `User Function`s do valor fora do padrão (mediana e desvio mediano) e da página de linhas calculadas |
 | `tests/core/test_tdash_core.tlpp` | 12 testes PROBAT das funções que não acessam banco |
 | `tests/core/test_tdash_core_series.tlpp` | 6 testes PROBAT do agrupamento das séries |
 | `tests/core/test_tdash_core_indicators.tlpp` | 7 testes PROBAT das funções comuns de indicadores |
@@ -85,6 +90,11 @@ administrativo@azsistemas.tech.
 | `tests/ctb/test_tdash_ctb_rollup.tlpp` | 6 testes PROBAT da totalização das linhas da visão gerencial |
 | `tests/ctb/test_tdash_ctb_months.tlpp` | 5 testes PROBAT do período em meses inteiros |
 | `tests/gpe/test_tdash_gpe_rules.tlpp` | 13 testes PROBAT das regras do RH |
+| `tests/core/test_tdash_core_outlier.tlpp` | 4 testes PROBAT do valor fora do padrão e da paginação |
+| `tests/com/test_tdash_com_anomaly.tlpp` | 2 testes PROBAT dos preços fora do padrão |
+| `tests/pcp/test_tdash_pcp_anomaly.tlpp` | 1 teste PROBAT das perdas fora do padrão |
+| `tests/gpe/test_tdash_gpe_anomaly.tlpp` | 1 teste PROBAT das horas extras fora do padrão |
+| `tests/fat/test_tdash_fat_customers.tlpp` | 3 testes PROBAT das devoluções fora do padrão e dos clientes parando de comprar |
 
 Usuário, módulo (`x-erp-module`) e filial (`tenantid`) são validados pelo próprio REST do Protheus;
 as APIs TDash não repetem essa checagem.
@@ -126,7 +136,7 @@ Depois de compilar, rode no PowerShell (a senha é pedida no terminal, não apar
 .\tools\smoke-test.ps1 -BaseUrl "https://<cliente>.protheus.cloudtotvs.com.br:1557/api" -User "usuario" -Company "01" -Branch "0101"
 ```
 
-Ele chama `/core/branches` e as rotas do Financeiro, Faturamento, Compras, Estoque, Produção, Livros Fiscais, Contabilidade e RH (74 chamadas; com `-IncomeView`, `-BalanceView` e `-OvertimeCodes`, 79) e grava cada
+Ele chama `/core/branches` e as rotas do Financeiro, Faturamento, Compras, Estoque, Produção, Livros Fiscais, Contabilidade e RH (mais de 100 chamadas; `-IncomeView`, `-BalanceView` e `-OvertimeCodes` acrescentam as que dependem deles) e grava cada
 resposta em `smoke-results\` (com `resumo.csv` de status e tempo). Esperado: 200 em todas, exceto os quatro testes de
 indicador inexistente (17, 42, 50 e 59), que devolvem 404, e os da visão inexistente (65) e das horas extras sem verbas (77), que devolvem 422. Se a primeira chamada devolver 401 (usuário ou senha recusados),
 o script para na hora, para não bloquear o usuário. A pasta fica fora do git porque contém dados do cliente.

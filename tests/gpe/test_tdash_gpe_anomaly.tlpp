@@ -1,0 +1,43 @@
+#include "tlpp-core.th"
+#include "tlpp-probat.th"
+
+namespace tests.gpe
+
+/*/{Protheus.doc} test_tdash_gpe_anomaly
+Testes PROBAT das horas extras fora do padrão (sem banco).
+@type class
+@author TDash
+@since 02/01/2027
+/*/
+@TestFixture()
+Class test_tdash_gpe_anomaly
+    Public Method New() as Object
+
+    @Test('overtimeAnomalies: centro de custo acima do padrão e proteção da LGPD')
+    Public Method overtimeAnomalies_AboveUsual() as Logical
+EndClass
+
+Method New() as Object Class test_tdash_gpe_anomaly
+Return Self
+
+Method overtimeAnomalies_AboveUsual() as Logical Class test_tdash_gpe_anomaly
+    Local aData := {} as Array
+    Local aRows := {} as Array
+    Local nX    := 0 as Numeric
+
+    For nX := 1 To 8
+        aAdd(aData, { "100", "PRODUCAO", tdash.gpe.u_monthShift("202612", 0 - nX), 1000, 10 })
+        aAdd(aData, { "200", "EXPEDICAO", tdash.gpe.u_monthShift("202612", 0 - nX), 1000, 10 })
+        aAdd(aData, { "300", "DIRETORIA", tdash.gpe.u_monthShift("202612", 0 - nX), 1000, 2 })
+    Next nX
+    aAdd(aData, { "100", "PRODUCAO", "202612", 3000, 12 })
+    aAdd(aData, { "200", "EXPEDICAO", "202612", 1100, 10 })
+    // Duas pessoas: não pode aparecer
+    aAdd(aData, { "300", "DIRETORIA", "202612", 9000, 2 })
+
+    aRows := tdash.gpe.u_overtimeAnomalies(aData, "202612", 5)
+    tlpp.probat.assertEquals(Len(aRows), 1)
+    tlpp.probat.assertEquals(aRows[1][1], "100")
+    tlpp.probat.assertEquals(aRows[1][4], 1000)
+    tlpp.probat.assertEquals(aRows[1][5], 2000)
+Return .T.

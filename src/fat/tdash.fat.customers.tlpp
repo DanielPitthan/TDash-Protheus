@@ -1,0 +1,146 @@
+#include 'tlpp-core.th'
+#include 'totvs.ch'
+
+namespace tdash.fat
+
+// Devoluções: janelas de 30 dias, a atual e as 12 anteriores
+#define WINDOWS     13
+#define WINDOW_DAYS 30
+// Devolução: diferença mínima, em pontos percentuais da venda mensal do cliente
+#define MIN_POINTS  5
+
+// Clientes parando de comprar: intervalos mínimos entre compras, silêncio mínimo além do ritmo e limite para considerar
+// o cliente já perdido (dias)
+#define MIN_GAPS    6
+#define MIN_QUIET   15
+#define LOST_DAYS   365
+
+/*/{Protheus.doc} u_returnAnomalies
+Clientes com devoluções nos últimos 30 dias acima do próprio padrão, do maior excesso em reais para o menor. A medida é a
+devolução em % da venda média mensal do cliente, e não da venda do mês, que pode ser zero.
+Regras: docs/10-catalogo-de-indicadores.md (Valores fora do padrão).
+@type user function
+@author TDash
+@since 02/01/2027
+@param aSales, array, TDashFatRepository:salesByCustomerDay
+@param aReturns, array, TDashFatRepository:returnsByCustomerDay
+@param dToday, date, hoje
+@return array, { { código, nome, devolvido, % da venda mensal, % habitual, acima do habitual }, ... }
+/*/
+User Function returnAnomalies(aSales as array, aReturns as array, dToday as date) as array
+    local jIndex     := jsonObject():new() as json
+    local aCustomers := {} as array
+    local aHistory   := {} as array
+    local aCheck     := {} as array
+    local aRows      := {} as array
+    local cKey       := "" as character
+    local nWindow    := 0 as numeric
+    local nMonthly   := 0 as numeric
+    local nRate      := 0 as numeric
+    local nPos       := 0 as numeric
+    local nX         := 0 as numeric
+    local nY         := 0 as numeric
+
+    // Cliente: { código, nome, janela da primeira venda, total vendido, devolvido por janela }
+    for nX := 1 to Len(aSales)
+        nWindow := windowOf(aSales[nX][3], dToday)
+        if nWindow >= 1 .and. nWindow <= WINDOWS
+            cKey := "C" + aSales[nX][1]
+            if !jIndex:hasProperty(cKey)
+                aAdd(aCustomers, { aSales[nX][1], aSales[nX][2], 0, 0, Array(WINDOWS) })
+                jIndex[cKey] := Len(aCustomers)
+                aFill(aCustomers[Len(aCustomers)][5], 0)
+            endIf
+            nPos := jIndex[cKey]
+            aCustomers[nPos][3] := Max(aCustomers[nPos][3], nWindow)
+            aCustomers[nPos][4] += aSales[nX][4]
+        endIf
+    next nX
+
+    for nX := 1 to Len(aReturns)
+        nWindow := windowOf(aReturns[nX][2], dToday)
+        cKey    := "C" + aReturns[nX][1]
+        if nWindow >= 1 .and. nWindow <= WINDOWS .and. jIndex:hasProperty(cKey)
+            aCustomers[jIndex[cKey]][5][nWindow] += aReturns[nX][3]
+        endIf
+    next nX
+
+    for nX := 1 to Len(aCustomers)
+        nMonthly := aCustomers[nX][4] / aCustomers[nX][3]
+        if nMonthly > 0 .and. aCustomers[nX][5][1] > 0
+            aHistory := {}
+            for nY := 2 to aCustomers[nX][3]
+                aAdd(aHistory, aCustomers[nX][5][nY] / nMonthly * 100)
+            next nY
+
+            nRate  := aCustomers[nX][5][1] / nMonthly * 100
+            aCheck := tdash.core.u_outlier(aHistory, nRate, MIN_POINTS)
+            if aCheck[2] > 0
+                aAdd(aRows, { aCustomers[nX][1], aCustomers[nX][2], Round(aCustomers[nX][5][1], 2), Round(nRate, 1), Round(aCheck[1], 1), ;
+                    Round((nRate - aCheck[1]) / 100 * nMonthly, 2) })
+            endIf
+        endIf
+    next nX
+return tdash.core.u_sortByImpact(aRows, 6)
+
+/*/{Protheus.doc} u_quietCustomers
+Clientes que estão parando de comprar: o tempo sem compra está fora do padrão dos intervalos entre as compras dele. Do
+maior valor médio mensal para o menor. Quem está há mais de um ano sem comprar já foi perdido e fica fora.
+Regras: docs/10-catalogo-de-indicadores.md (Clientes que estão parando de comprar).
+@type user function
+@author TDash
+@since 02/01/2027
+@param aSales, array, TDashFatRepository:salesByCustomerDay, por cliente e em ordem de data
+@param dToday, date, hoje
+@return array, { { código, nome, última compra, dias sem comprar, intervalo habitual, compra média por mês }, ... }
+/*/
+User Function quietCustomers(aSales as array, dToday as date) as array
+    local aRows  := {} as array
+    local aGaps  := {} as array
+    local aCheck := {} as array
+    local nFirst := 1 as numeric
+    local nQuiet := 0 as numeric
+    local nUsual := 0 as numeric
+    local nValue := 0 as numeric
+    local nSpan  := 0 as numeric
+    local nX     := 0 as numeric
+
+    for nX := 1 to Len(aSales)
+        if aSales[nX][1] == aSales[nFirst][1]
+            if nX > nFirst
+                aAdd(aGaps, tdash.core.u_daysBetween(SToD(aSales[nX - 1][3]), SToD(aSales[nX][3])))
+            endIf
+        else
+            aGaps  := {}
+            nValue := 0
+            nFirst := nX
+        endIf
+        nValue += aSales[nX][4]
+
+        // Última compra do cliente
+        if nX == Len(aSales) .or. !(aSales[nX + 1][1] == aSales[nX][1])
+            nQuiet := tdash.core.u_daysBetween(SToD(aSales[nX][3]), dToday)
+            if Len(aGaps) >= MIN_GAPS .and. nQuiet <= LOST_DAYS
+                nUsual := tdash.core.u_median(aGaps)
+                aCheck := tdash.core.u_outlier(aGaps, nQuiet, Max(nUsual, MIN_QUIET))
+                if aCheck[2] > 0
+                    nSpan := tdash.core.u_daysBetween(SToD(aSales[nFirst][3]), SToD(aSales[nX][3]))
+                    aAdd(aRows, { aSales[nX][1], aSales[nX][2], Transform(aSales[nX][3], "@R 9999-99-99"), nQuiet, Round(nUsual, 0), ;
+                        Round(nValue / Max(1, nSpan / WINDOW_DAYS), 2) })
+                endIf
+            endIf
+        endIf
+    next nX
+return tdash.core.u_sortByImpact(aRows, 6)
+
+/*/{Protheus.doc} windowOf
+Janela de 30 dias em que a data cai: 1 = últimos 30 dias, 2 = os 30 anteriores.
+@type static function
+@author TDash
+@since 02/01/2027
+@param cDay, character, AAAAMMDD
+@param dToday, date, hoje
+@return numeric, janela
+/*/
+static function windowOf(cDay as character, dToday as date) as numeric
+return Int(tdash.core.u_daysBetween(SToD(cDay), dToday) / WINDOW_DAYS) + 1

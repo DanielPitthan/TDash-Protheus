@@ -1,0 +1,71 @@
+#include 'tlpp-core.th'
+#include 'totvs.ch'
+
+namespace tdash.pcp
+
+// Janelas de 30 dias: a atual e as 12 anteriores
+#define WINDOWS     13
+#define WINDOW_DAYS 30
+// Diferença mínima em relação à perda habitual (pontos percentuais)
+#define MIN_POINTS  1
+
+/*/{Protheus.doc} u_lossAnomalies
+Produtos com perda apontada nos últimos 30 dias acima do padrão do próprio produto, da maior diferença para a menor.
+Janela sem produção não entra no histórico.
+Regras: docs/10-catalogo-de-indicadores.md (Valores fora do padrão).
+@type user function
+@author TDash
+@since 02/01/2027
+@param aDays, array, TDashPcpRepository:productLosses
+@param dToday, date, hoje
+@return array, { { código, descrição, perda %, perda habitual %, diferença em pontos, perdida, acima do habitual }, ... }
+/*/
+User Function lossAnomalies(aDays as array, dToday as date) as array
+    local jIndex    := jsonObject():new() as json
+    local aProducts := {} as array
+    local aHistory  := {} as array
+    local aCheck    := {} as array
+    local aRows     := {} as array
+    local cKey      := "" as character
+    local nRate     := 0 as numeric
+    local nTotal    := 0 as numeric
+    local nWindow   := 0 as numeric
+    local nPos      := 0 as numeric
+    local nX        := 0 as numeric
+    local nY        := 0 as numeric
+
+    for nX := 1 to Len(aDays)
+        cKey := "P" + aDays[nX][1]
+        if !jIndex:hasProperty(cKey)
+            aAdd(aProducts, { aDays[nX][1], aDays[nX][2], Array(WINDOWS), Array(WINDOWS) })
+            jIndex[cKey] := Len(aProducts)
+            aFill(aProducts[Len(aProducts)][3], 0)
+            aFill(aProducts[Len(aProducts)][4], 0)
+        endIf
+        nPos    := jIndex[cKey]
+        nWindow := Int(tdash.core.u_daysBetween(SToD(aDays[nX][3]), dToday) / WINDOW_DAYS) + 1
+        if nWindow >= 1 .and. nWindow <= WINDOWS
+            aProducts[nPos][3][nWindow] += aDays[nX][4]
+            aProducts[nPos][4][nWindow] += aDays[nX][5]
+        endIf
+    next nX
+
+    for nX := 1 to Len(aProducts)
+        nTotal := aProducts[nX][3][1] + aProducts[nX][4][1]
+        if nTotal > 0
+            aHistory := {}
+            for nY := 2 to WINDOWS
+                if aProducts[nX][3][nY] + aProducts[nX][4][nY] > 0
+                    aAdd(aHistory, aProducts[nX][4][nY] / (aProducts[nX][3][nY] + aProducts[nX][4][nY]) * 100)
+                endIf
+            next nY
+
+            nRate  := aProducts[nX][4][1] / nTotal * 100
+            aCheck := tdash.core.u_outlier(aHistory, nRate, MIN_POINTS)
+            if aCheck[2] > 0
+                aAdd(aRows, { aProducts[nX][1], aProducts[nX][2], Round(nRate, 2), Round(aCheck[1], 2), Round(nRate - aCheck[1], 2), ;
+                    Round(aProducts[nX][4][1], 2), Round((nRate - aCheck[1]) / 100 * nTotal, 2) })
+            endIf
+        endIf
+    next nX
+return tdash.core.u_sortByImpact(aRows, 5)

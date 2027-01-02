@@ -1,0 +1,43 @@
+#include "tlpp-core.th"
+#include "tlpp-probat.th"
+
+namespace tests.pcp
+
+/*/{Protheus.doc} test_tdash_pcp_anomaly
+Testes PROBAT das perdas fora do padrão (sem banco).
+@type class
+@author TDash
+@since 02/01/2027
+/*/
+@TestFixture()
+Class test_tdash_pcp_anomaly
+    Public Method New() as Object
+
+    @Test('lossAnomalies: perda acima do padrão do produto')
+    Public Method lossAnomalies_AboveUsual() as Logical
+EndClass
+
+Method New() as Object Class test_tdash_pcp_anomaly
+Return Self
+
+Method lossAnomalies_AboveUsual() as Logical Class test_tdash_pcp_anomaly
+    Local dToday := SToD("20261231") as Date
+    Local aDays  := {} as Array
+    Local aRows  := {} as Array
+    Local nX     := 0 as Numeric
+
+    // Oito janelas de 30 dias com 2% de perda; na atual, PA1 perde 10% e PA2 segue em 2%
+    For nX := 1 To 8
+        aAdd(aDays, { "PA1", "GARRAFA", DToS(DaySub(dToday, nX * 30)), 980, 20 })
+        aAdd(aDays, { "PA2", "POTE", DToS(DaySub(dToday, nX * 30)), 980, 20 })
+    Next nX
+    aAdd(aDays, { "PA1", "GARRAFA", "20261220", 900, 100 })
+    aAdd(aDays, { "PA2", "POTE", "20261220", 980, 20 })
+
+    aRows := tdash.pcp.u_lossAnomalies(aDays, dToday)
+    tlpp.probat.assertEquals(Len(aRows), 1)
+    tlpp.probat.assertEquals(aRows[1][1], "PA1")
+    tlpp.probat.assertEquals(aRows[1][3], 10)
+    tlpp.probat.assertEquals(aRows[1][4], 2)
+    tlpp.probat.assertEquals(aRows[1][7], 80)
+Return .T.

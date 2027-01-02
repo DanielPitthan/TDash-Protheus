@@ -12,6 +12,7 @@ O núcleo tem o que é comum a todos os módulos. Para customizar, use estas pe�
 | `tdash.core.responsehelper.tlpp` | `TDashResponseHelper`: JSON de sucesso e de erro, cache, data/hora |
 | `tdash.core.indicators.tlpp` | Catálogo, cartão, item, ponto, coluna, top N + "Outros", participação |
 | `tdash.core.series.tlpp` | Agrupamento das séries por dia, semana ou mês |
+| `tdash.core.outlier.tlpp` | Mediana, valor fora do padrão, ordem por impacto e página de linhas calculadas |
 | `tdash.core.params.tlpp` | Validação de datas, inteiros e códigos |
 | `tdash.core.api.tlpp` | Rota `/core/branches` |
 
@@ -238,3 +239,12 @@ ainda vê o painel (os dados são consultas agregadas, não rotinas do Protheus)
 
 Para conferir o formato real no ambiente, use o diagnóstico `tools/diagnostico-acesso.tlpp`
 ([07](07-operacao-e-problemas.md#diagnósticos-somente-leitura)).
+
+## Valor fora do padrão (`tdash.core.outlier.tlpp`)
+
+| Função | O que faz |
+|---|---|
+| `u_median(aValues as array) as numeric` | Mediana; não altera a lista recebida; 0 para lista vazia |
+| `u_outlier(aHistory as array, nValue as numeric, nFloor as numeric) as array` | `{ habitual, lado }`: 1 acima, -1 abaixo, 0 normal ou menos de 6 valores. `nFloor` é a diferença mínima |
+| `u_sortByImpact(aRows as array, nColumn as numeric) as array` | Ordena da maior para a menor, com desempate pela primeira coluna |
+| `u_pageRows(aRows as array, aKeys as array, nPage as numeric, nPageSize as numeric) as json` | `{ items, hasNext, total }` a partir de linhas já calculadas |

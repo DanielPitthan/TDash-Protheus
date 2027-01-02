@@ -7,6 +7,10 @@
 #define TTL_TAT 1800
 #define TTL_EST 43200
 
+// Preços fora do padrão: dias avaliados e dias de histórico
+#define RECENT_DAYS  30
+#define HISTORY_DAYS 365
+
 #define DEFAULT_TOP          10
 #define DEFAULT_PAGE_SIZE    20
 #define PRICE_PRODUCTS       5
@@ -391,6 +395,18 @@ method getList() class TDashComApi
             aAdd(aColumns, tdash.core.u_jsonColumn("pctOrdered", "Virou pedido (% do solicitado)", "PCT"))
             aAdd(aColumns, tdash.core.u_jsonColumn("pctDelivered", "Entregue (% do pedido)", "PCT"))
             jBody := tracePage(::trace(oPeriod:dFrom, oPeriod:dTo), nPage, nPageSize)
+        elseIf cId == "com.price_anomalies"
+            aAdd(aColumns, tdash.core.u_jsonColumn("document", "Nota fiscal", "text"))
+            aAdd(aColumns, tdash.core.u_jsonColumn("party", "Fornecedor", "text"))
+            aAdd(aColumns, tdash.core.u_jsonColumn("product", "Produto", "text"))
+            aAdd(aColumns, tdash.core.u_jsonColumn("receivedAt", "Entrada", "date"))
+            aAdd(aColumns, tdash.core.u_jsonColumn("deviation", "Diferença", "PCT"))
+            aAdd(aColumns, tdash.core.u_jsonColumn("price", "Preço pago", "BRL"))
+            aAdd(aColumns, tdash.core.u_jsonColumn("usual", "Preço habitual", "BRL"))
+            aAdd(aColumns, tdash.core.u_jsonColumn("quantity", "Quantidade", "QTY"))
+            aAdd(aColumns, tdash.core.u_jsonColumn("impact", "Impacto na compra", "BRL"))
+            jBody := tdash.core.u_pageRows(priceRows(oRepo, Date()), ;
+                { "document", "party", "product", "receivedAt", "price", "usual", "deviation", "quantity", "impact" }, nPage, nPageSize)
         elseIf cId == "com.pr_pending"
             aAdd(aColumns, tdash.core.u_jsonColumn("document", "Solicitação", "text"))
             aAdd(aColumns, tdash.core.u_jsonColumn("party", "Solicitante", "text"))
@@ -448,6 +464,8 @@ method kpiValue(cId as character, dFrom as date, dTo as date, dToday as date) as
             nValue := oRepo:orders("approval", dToday)
         case cId == "com.pr_pending"
             nValue := oRepo:pendingRequests()
+        case cId == "com.price_anomalies"
+            nValue := Len(priceRows(oRepo, dToday))
         case cId == "com.lead_time_request"
             nValue := oRepo:leadTimeRequest(dFrom, dTo)
         case cId == "com.lead_time_delivery"
@@ -462,6 +480,19 @@ method kpiValue(cId as character, dFrom as date, dTo as date, dToday as date) as
             nValue := tdash.com.u_traceTotals(::trace(dFrom, dTo))["unordered"]
     endCase
 return nValue
+
+/*/{Protheus.doc} priceRows
+Compras dos últimos 30 dias com preço fora do padrão do produto.
+@type static function
+@author TDash
+@since 02/01/2027
+@param oRepo, object, TDashComRepository
+@param dToday, date, hoje
+@return array, linhas de tdash.com.u_priceAnomalies
+/*/
+static function priceRows(oRepo as object, dToday as date) as array
+    local dRecent := DaySub(dToday, RECENT_DAYS - 1) as date
+return tdash.com.u_priceAnomalies(oRepo:recentPurchases(dRecent, dToday), oRepo:priceHistory(DaySub(dRecent, HISTORY_DAYS), dRecent, dToday))
 
 /*/{Protheus.doc} comCatalog
 Catálogo de Compras: { id, tipos, título, unidade, sentido, ttl }.
@@ -481,6 +512,7 @@ return {;
     { "com.lead_time_delivery",    { "kpi" },            "Prazo pedido até entrega",          "DAYS",  "down_is_good", TTL_EST },;
     { "com.top_suppliers",         { "breakdown" },      "Maiores fornecedores",              "BRL",   "neutral",      TTL_TAT },;
     { "com.price_evolution",       { "series" },         "Preço médio dos itens mais comprados", "BRL", "down_is_good", TTL_EST },;
+    { "com.price_anomalies",       { "kpi", "list" },    "Preços fora do padrão",             "COUNT", "down_is_good", TTL_TAT },;
     { "com.trace_requested",       { "kpi" },            "Solicitado (a preço de pedido)",    "BRL",   "neutral",      TTL_TAT },;
     { "com.trace_ordered",         { "kpi" },            "Virou pedido",                      "BRL",   "neutral",      TTL_TAT },;
     { "com.trace_delivered",       { "kpi" },            "Entregue (notas de entrada)",       "BRL",   "neutral",      TTL_TAT },;
