@@ -1,0 +1,393 @@
+#include 'tlpp-core.th'
+#include 'totvs.ch'
+
+namespace tdash.fin
+
+// Uso do limite (%) a partir do qual o cliente entra em alerta
+#define ALERT_USAGE 80
+
+/*/{Protheus.doc} u_creditCustomers
+Junta títulos em aberto, pedidos em carteira e cadastro numa linha por cliente e loja ou, com MV_CREDCLI = "C"
+(crédito por cliente), numa linha por cliente: nesse caso o limite e a cobertura são os da primeira loja.
+Cliente fora do cadastro entra sem limite e com o código no lugar do nome, para o total bater com os títulos.
+@type user function
+@author TDash
+@since 02/01/2027
+@param aTitles, array, { { código, loja, vencimento AAAAMMDD, saldo }, ... }
+@param aOrders, array, { { código, loja, valor }, ... }
+@param aStores, array, lojas (json) de TDashFinCreditRepository:customers, em ordem de código e loja
+@param cCreditMode, character, MV_CREDCLI ("L" loja ou "C" cliente)
+@param dToday, date, hoje
+@return array, clientes (json) { key, code, name, root, titles, orders, exposure, limit, limitDue, usage, status,
+        coverAmount, coverDue, coverPercent }
+/*/
+User Function creditCustomers(aTitles as array, aOrders as array, aStores as array, cCreditMode as character, dToday as date) as array
+    local aRows  := {} as array
+    local jIndex := jsonObject():new() as json
+    local jRow   as json
+    local nX     := 0 as numeric
+    local nPos   := 0 as numeric
+
+    for nX := 1 to Len(aStores)
+        // Crédito por cliente: a primeira loja define limite e cobertura; as demais só somam saldo
+        if !jIndex:hasProperty("K" + tdash.fin.u_creditKey(aStores[nX]["code"], aStores[nX]["store"], cCreditMode))
+            creditRow(aRows, jIndex, aStores[nX], cCreditMode)
+        endIf
+    next nX
+
+    for nX := 1 to Len(aTitles)
+        nPos := creditPosition(aRows, jIndex, aTitles[nX][1], aTitles[nX][2], cCreditMode)
+        aRows[nPos]["titles"] += aTitles[nX][4]
+    next nX
+    for nX := 1 to Len(aOrders)
+        nPos := creditPosition(aRows, jIndex, aOrders[nX][1], aOrders[nX][2], cCreditMode)
+        aRows[nPos]["orders"] += aOrders[nX][3]
+    next nX
+
+    for nX := 1 to Len(aRows)
+        jRow := aRows[nX]
+        jRow["titles"]   := Round(jRow["titles"], 2)
+        jRow["orders"]   := Round(jRow["orders"], 2)
+        jRow["exposure"] := Round(jRow["titles"] + jRow["orders"], 2)
+        jRow["usage"]    := 0
+        if jRow["limit"] > 0
+            jRow["usage"] := Round(jRow["exposure"] / jRow["limit"] * 100, 1)
+        endIf
+        jRow["status"] := tdash.fin.u_creditStatus(jRow["exposure"], jRow["limit"], jRow["limitDue"], dToday)
+    next nX
+return aRows
+
+/*/{Protheus.doc} u_creditKey
+Chave de crédito: "código-loja" ou, no crédito por cliente, só o código.
+@type user function
+@author TDash
+@since 02/01/2027
+@param cCode, character, código
+@param cStore, character, loja
+@param cCreditMode, character, MV_CREDCLI
+@return character, chave
+/*/
+User Function creditKey(cCode as character, cStore as character, cCreditMode as character) as character
+    local cKey := AllTrim(cCode) as character
+
+    if cCreditMode <> "C"
+        cKey += "-" + AllTrim(cStore)
+    endIf
+return cKey
+
+/*/{Protheus.doc} u_creditStatus
+Situação do cliente frente ao limite de crédito.
+@type user function
+@author TDash
+@since 02/01/2027
+@param nExposure, numeric, títulos em aberto mais pedidos em carteira
+@param nLimit, numeric, limite (A1_LC)
+@param cLimitDue, character, validade do limite AAAAMMDD (A1_VENCLC); vazia = sem validade
+@param dToday, date, hoje
+@return character, over_expired | over | expired | near | ok | none (sem limite cadastrado)
+/*/
+User Function creditStatus(nExposure as numeric, nLimit as numeric, cLimitDue as character, dToday as date) as character
+    local cStatus  := "ok" as character
+    local lExpired := !Empty(cLimitDue) .and. cLimitDue < DToS(dToday) as logical
+
+    do case
+        case nLimit <= 0
+            cStatus := "none"
+        case nExposure > nLimit .and. lExpired
+            cStatus := "over_expired"
+        case nExposure > nLimit
+            cStatus := "over"
+        case lExpired
+            cStatus := "expired"
+        case nExposure > nLimit * ALERT_USAGE / 100
+            cStatus := "near"
+    endCase
+return cStatus
+
+/*/{Protheus.doc} u_creditStatusLabel
+Texto da situação do limite, para as listas.
+@type user function
+@author TDash
+@since 02/01/2027
+@param cStatus, character, retorno de u_creditStatus
+@return character, texto
+/*/
+User Function creditStatusLabel(cStatus as character) as character
+    local cLabel := "Dentro do limite" as character
+
+    do case
+        case cStatus == "none"
+            cLabel := "Sem limite cadastrado"
+        case cStatus == "over_expired"
+            cLabel := "Acima do limite, que está vencido"
+        case cStatus == "over"
+            cLabel := "Acima do limite"
+        case cStatus == "expired"
+            cLabel := "Limite vencido"
+        case cStatus == "near"
+            cLabel := "Acima de " + cValToChar(ALERT_USAGE) + "% do limite"
+    endCase
+return cLabel
+
+/*/{Protheus.doc} u_isCreditAlert
+Diz se a situação do limite pede atenção. Cliente sem limite cadastrado não conta: no Protheus isso costuma ser uma
+escolha (ex.: risco A), e não um estouro.
+@type user function
+@author TDash
+@since 02/01/2027
+@param cStatus, character, retorno de u_creditStatus
+@return logical, .T. quando é alerta
+/*/
+User Function isCreditAlert(cStatus as character) as logical
+return cStatus <> "ok" .and. cStatus <> "none"
+
+/*/{Protheus.doc} u_companyRoot
+Raiz do CNPJ (8 primeiras posições), que junta matriz e filiais cadastradas com códigos diferentes. CPF, documento do
+exterior e cadastro sem documento não têm raiz: vale o próprio documento ou o código do cliente.
+@type user function
+@author TDash
+@since 02/01/2027
+@param cDocument, character, A1_CGC
+@param cCode, character, código do cliente
+@return character, chave do grupo
+/*/
+User Function companyRoot(cDocument as character, cCode as character) as character
+    local cRoot := AllTrim(cDocument) as character
+
+    if Len(cRoot) == 14
+        cRoot := Left(cRoot, 8)
+    elseIf Empty(cRoot)
+        cRoot := "C" + AllTrim(cCode)
+    endIf
+return cRoot
+
+/*/{Protheus.doc} u_concentration
+Exposição somada por cliente (todas as lojas) ou por raiz de CNPJ, da maior para a menor. O nome do grupo é o do
+cadastro de maior exposição.
+@type user function
+@author TDash
+@since 02/01/2027
+@param aRows, array, retorno de u_creditCustomers
+@param lByRoot, logical, .T. para juntar pela raiz do CNPJ
+@return array, { { chave, nome, exposição }, ... }
+/*/
+User Function concentration(aRows as array, lByRoot as logical) as array
+    local aGroups := {} as array
+    local aResult := {} as array
+    local jIndex  := jsonObject():new() as json
+    local cKey    := "" as character
+    local nX      := 0 as numeric
+    local nPos    := 0 as numeric
+
+    for nX := 1 to Len(aRows)
+        if aRows[nX]["exposure"] > 0
+            cKey := aRows[nX]["code"]
+            if lByRoot
+                cKey := aRows[nX]["root"]
+            endIf
+            if !jIndex:hasProperty("K" + cKey)
+                aAdd(aGroups, { cKey, "", 0, 0 })
+                jIndex["K" + cKey] := Len(aGroups)
+            endIf
+            nPos := jIndex["K" + cKey]
+            aGroups[nPos][3] += aRows[nX]["exposure"]
+            if aRows[nX]["exposure"] > aGroups[nPos][4]
+                aGroups[nPos][2] := aRows[nX]["name"]
+                aGroups[nPos][4] := aRows[nX]["exposure"]
+            endIf
+        endIf
+    next nX
+
+    tdash.core.u_sortByImpact(aGroups, 3)
+    for nX := 1 to Len(aGroups)
+        aAdd(aResult, { aGroups[nX][1], aGroups[nX][2], aGroups[nX][3] })
+    next nX
+return aResult
+
+/*/{Protheus.doc} u_topShare
+Peso (%) dos nTop primeiros no total.
+@type user function
+@author TDash
+@since 02/01/2027
+@param aGroups, array, retorno de u_concentration (do maior para o menor)
+@param nTop, numeric, quantidade
+@return numeric, 0 a 100
+/*/
+User Function topShare(aGroups as array, nTop as numeric) as numeric
+    local nTotal := tdash.core.u_sumColumn(aGroups, 3) as numeric
+    local nPart  := 0 as numeric
+    local nX     := 0 as numeric
+
+    for nX := 1 to Min(nTop, Len(aGroups))
+        nPart += aGroups[nX][3]
+    next nX
+    if nTotal > 0
+        nPart := Round(nPart / nTotal * 100, 1)
+    endIf
+return nPart
+
+/*/{Protheus.doc} u_creditBlockLabel
+Motivo do bloqueio de crédito do pedido liberado (C9_BLCRED).
+@type user function
+@author TDash
+@since 02/01/2027
+@param cCode, character, C9_BLCRED
+@return character, motivo
+/*/
+User Function creditBlockLabel(cCode as character) as character
+    local aLabels := {;
+        { "01", "Limite de crédito excedido" },;
+        { "02", "Falta de estoque (MV_BLQCRED)" },;
+        { "04", "Limite de crédito vencido" },;
+        { "05", "Liberação estornada" },;
+        { "06", "Risco do cliente" },;
+        { "09", "Crédito rejeitado" } } as array
+    local cLabel := "Bloqueio " + AllTrim(cCode) as character
+    local nPos   := AScan(aLabels, {|x| x[1] == AllTrim(cCode)}) as numeric
+
+    if nPos > 0
+        cLabel := aLabels[nPos][2]
+    endIf
+return cLabel
+
+/*/{Protheus.doc} u_isCovered
+Diz se a cobertura do cliente vale numa data: tem valor e não venceu (sem data = sem vencimento).
+@type user function
+@author TDash
+@since 02/01/2027
+@param nAmount, numeric, valor da cobertura
+@param cCoverDue, character, vencimento da cobertura AAAAMMDD
+@param cDate, character, data de referência AAAAMMDD
+@return logical, .T. quando vale
+/*/
+User Function isCovered(nAmount as numeric, cCoverDue as character, cDate as character) as logical
+return nAmount > 0 .and. (Empty(cCoverDue) .or. cCoverDue >= cDate)
+
+/*/{Protheus.doc} u_coverTitles
+Parte coberta de cada título de um cliente. A cobertura é consumida do vencimento mais antigo para o mais novo, até o
+valor contratado, e paga só o percentual coberto de cada título (o resto é a participação da empresa na perda).
+@type user function
+@author TDash
+@since 02/01/2027
+@param aTitles, array, { { vencimento AAAAMMDD, saldo }, ... }
+@param nAmount, numeric, valor da cobertura; 0 quando não há ou venceu
+@param nPercent, numeric, percentual coberto; fora de 0 a 100, ou zero, vale 100
+@return array, { { vencimento, saldo, coberto }, ... } em ordem de vencimento
+/*/
+User Function coverTitles(aTitles as array, nAmount as numeric, nPercent as numeric) as array
+    local aResult := {} as array
+    local nRest   := Max(0, nAmount) as numeric
+    local nRate   := 1 as numeric
+    local nPart   := 0 as numeric
+    local nX      := 0 as numeric
+
+    if nPercent > 0 .and. nPercent < 100
+        nRate := nPercent / 100
+    endIf
+
+    for nX := 1 to Len(aTitles)
+        aAdd(aResult, { aTitles[nX][1], aTitles[nX][2], 0 })
+    next nX
+    // Título sem vencimento vai para o fim
+    aSort(aResult, , , {|a, b| PadR(a[1], 8, "9") < PadR(b[1], 8, "9")})
+
+    for nX := 1 to Len(aResult)
+        nPart := Min(Round(aResult[nX][2] * nRate, 2), nRest)
+        aResult[nX][3] := nPart
+        nRest -= nPart
+    next nX
+return aResult
+
+/*/{Protheus.doc} u_dueBuckets
+Faixas da carteira, zeradas: a vencer e as faixas de atraso do aging.
+@type user function
+@author TDash
+@since 02/01/2027
+@return array, { { chave, rótulo, valor }, ... }
+/*/
+User Function dueBuckets() as array
+    local aBuckets := { { "due", "A vencer", 0 } } as array
+    local aAging   := tdash.fin.u_agingBuckets() as array
+    local nX       := 0 as numeric
+
+    for nX := 1 to Len(aAging)
+        aAdd(aBuckets, aAging[nX])
+    next nX
+return aBuckets
+
+/*/{Protheus.doc} u_dueBucket
+Posição do vencimento em u_dueBuckets.
+@type user function
+@author TDash
+@since 02/01/2027
+@param cDue, character, vencimento AAAAMMDD; vazio conta como a vencer
+@param dToday, date, hoje
+@return numeric, 1 (a vencer) a 6
+/*/
+User Function dueBucket(cDue as character, dToday as date) as numeric
+    local nLate := tdash.core.u_daysBetween(SToD(cDue), dToday) as numeric
+    local nPos  := 1 as numeric
+
+    if nLate > 0
+        nPos := tdash.fin.u_agingBucket(nLate) + 1
+    endIf
+return nPos
+
+/*/{Protheus.doc} creditPosition
+Posição do cliente nas linhas; cria a linha de quem não está no cadastro.
+@type static function
+@author TDash
+@since 02/01/2027
+@param aRows, array, linhas (alterado)
+@param jIndex, json, chave -> posição (alterado)
+@param cCode, character, código
+@param cStore, character, loja
+@param cCreditMode, character, MV_CREDCLI
+@return numeric, posição
+/*/
+static function creditPosition(aRows as array, jIndex as json, cCode as character, cStore as character, cCreditMode as character) as numeric
+    local cKey   := "K" + tdash.fin.u_creditKey(cCode, cStore, cCreditMode) as character
+    local jStore as json
+
+    if !jIndex:hasProperty(cKey)
+        jStore := jsonObject():new()
+        jStore["code"]         := AllTrim(cCode)
+        jStore["store"]        := AllTrim(cStore)
+        jStore["name"]         := AllTrim(cCode)
+        jStore["document"]     := ""
+        jStore["limit"]        := 0
+        jStore["limitDue"]     := ""
+        jStore["coverAmount"]  := 0
+        jStore["coverDue"]     := ""
+        jStore["coverPercent"] := 0
+        creditRow(aRows, jIndex, jStore, cCreditMode)
+    endIf
+return jIndex[cKey]
+
+/*/{Protheus.doc} creditRow
+Acrescenta a linha de um cliente, ainda sem saldos.
+@type static function
+@author TDash
+@since 02/01/2027
+@param aRows, array, linhas (alterado)
+@param jIndex, json, chave -> posição (alterado)
+@param jStore, json, loja do cadastro
+@param cCreditMode, character, MV_CREDCLI
+/*/
+static function creditRow(aRows as array, jIndex as json, jStore as json, cCreditMode as character)
+    local jRow := jsonObject():new() as json
+
+    jRow["key"]          := tdash.fin.u_creditKey(jStore["code"], jStore["store"], cCreditMode)
+    jRow["code"]         := jStore["code"]
+    jRow["name"]         := jStore["name"]
+    jRow["root"]         := tdash.fin.u_companyRoot(jStore["document"], jStore["code"])
+    jRow["titles"]       := 0
+    jRow["orders"]       := 0
+    jRow["limit"]        := jStore["limit"]
+    jRow["limitDue"]     := jStore["limitDue"]
+    jRow["coverAmount"]  := jStore["coverAmount"]
+    jRow["coverDue"]     := jStore["coverDue"]
+    jRow["coverPercent"] := jStore["coverPercent"]
+    aAdd(aRows, jRow)
+    jIndex["K" + jRow["key"]] := Len(aRows)
+return Nil

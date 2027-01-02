@@ -64,7 +64,7 @@ Cada módulo segue o mesmo padrão:
 |---|---|
 | `tdash.<mód>.api.tlpp` | Classe `TDash<Mód>Api` com as rotas (`@Get`), a função estática `<mód>Catalog()` (o catálogo) e o método privado que calcula cada KPI (`kpiValue`, ou `kpi` no RH) |
 | `tdash.<mód>.repository.tlpp` | Classe `TDash<Mód>Repository`, uma consulta por método. Não monta JSON de resposta, só devolve números, arrays ou páginas |
-| `tdash.<mód>.<regra>.tlpp` | `User Function`s de regra pura (quando existem): `est.abc`, `pcp.time`, `pcp.material`, `ctb.rollup`, `ctb.months`, `gpe.rules`, `fin.party.rules` |
+| `tdash.<mód>.<regra>.tlpp` | `User Function`s de regra pura (quando existem): `est.abc`, `pcp.time`, `pcp.material`, `ctb.rollup`, `ctb.months`, `gpe.rules`, `fin.party.rules`, `fin.credit.rules` |
 
 O Financeiro tem também a família de indicadores da **posição do cliente e do fornecedor**, em três fontes próprios
 (`tdash.fin.party.api.tlpp`, `.party.repository.tlpp` e `.party.rules.tlpp`). A classe `TDashFinParty` não tem
@@ -159,13 +159,17 @@ Todos têm valor padrão no código. Só crie no SX6 se precisar mudar o padrão
 | `MV_TDCATEX` | `A,P` | `tdash.gpe.repository.tlpp` | Categorias (`RA_CATFUNC`) fora do quadro do RH |
 | `MV_TDROTEX` | `ADI,131,AUT` | `tdash.gpe.repository.tlpp` | Roteiros (`RD_ROTEIR`) fora da folha |
 | `MV_TDRTCURL` | API pública de testes da Receita | `tdash.fis.rtc.tlpp` | Endereço da calculadora da reforma tributária (conferência `fis.rtc_check`) |
+| `MV_TDCOBVL` | vazio (cobertura desligada) | `tdash.fin.credit.api.tlpp` | Campo numérico da SA1 com o valor coberto do cliente, por seguro ou garantia (ex.: `A1_XCOBVL`) |
+| `MV_TDCOBDT` | vazio (não vence) | `tdash.fin.credit.api.tlpp` | Campo data da SA1 com o vencimento da cobertura |
+| `MV_TDCOBPC` | vazio (100%) | `tdash.fin.credit.api.tlpp` | Campo numérico da SA1 com o percentual coberto de cada título |
+| `MV_TDCOBAV` | 0 (sem aviso) | `tdash.fin.credit.api.tlpp` | Dias após o vencimento para avisar a seguradora |
 
 Parâmetros padrão do Protheus que o TDash lê (não crie: eles já existem no ambiente):
 
 | Parâmetro | Padrão no código | Lido em | Uso |
 |---|---|---|---|
 | `MV_TPHR` | `C` | `tdash.pcp.repository.tlpp` (`timeEntries`) | Formato do tempo da SH6 quando o apontamento não tem `H6_TIPOTEM` (C = centesimal, N = normal) |
-| `MV_CREDCLI` | `L` | `tdash.fin.party.api.tlpp` | Limite de crédito por loja (`L`) ou por cliente (`C`) na posição do cliente |
+| `MV_CREDCLI` | `L` | `tdash.fin.party.api.tlpp`, `tdash.fin.credit.api.tlpp` | Limite de crédito por loja (`L`) ou por cliente (`C`) na posição do cliente e no painel de crédito |
 
 O Financeiro lê as variáveis do próprio Financeiro (`MVABATIM`, `MVPROVIS`, `MVRECANT`, `MVPAGANT`, `MV_CRNEG`,
 `MV_CPNEG`) para saber quais tipos de título não são dívida. Os prazos de 30 dias do Financeiro ("a vencer" e

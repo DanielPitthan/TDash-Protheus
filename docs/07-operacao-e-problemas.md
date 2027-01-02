@@ -25,6 +25,8 @@ tela com erro.
 | Financeiro | A receber/pagar em aberto e vencido | Posição de títulos (FINR130/FINR150) |
 | Financeiro | Entradas e saídas realizadas | Movimentação bancária (FINR620) |
 | Financeiro | Posição do cliente/fornecedor | Consultas FINC010 e FINC030 |
+| Financeiro | Exposição e limites | Posição do cliente (FINC010) somada aos pedidos em aberto dele, na mesma filial |
+| Financeiro | Pedidos parados por crédito | Análise de crédito do pedido de venda (MATA450) |
 | Faturamento | Faturamento do mês | Relação de faturamento (MATR550 ou equivalente) |
 | Compras | Volume comprado | Relação de notas de entrada |
 | Estoque | Valor em estoque | Posição de estoque (MATR460) |

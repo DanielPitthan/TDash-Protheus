@@ -35,7 +35,8 @@ Regras que não acessam o banco (conversões, faixas, totalizações) ficam em `
 ## Financeiro — `FIN`
 
 Fontes: `src/fin/tdash.fin.api.tlpp`, `tdash.fin.repository.tlpp`, `tdash.fin.party.api.tlpp`,
-`tdash.fin.party.repository.tlpp`, `tdash.fin.party.rules.tlpp`.
+`tdash.fin.party.repository.tlpp`, `tdash.fin.party.rules.tlpp`, `tdash.fin.credit.api.tlpp`,
+`tdash.fin.credit.repository.tlpp`, `tdash.fin.credit.rules.tlpp`.
 
 | Regra | Onde | Como mudar | Afeta também |
 |---|---|---|---|
@@ -52,6 +53,10 @@ Fontes: `src/fin/tdash.fin.api.tlpp`, `tdash.fin.repository.tlpp`, `tdash.fin.pa
 | Posição: limite de crédito e `MV_CREDCLI` ("C" = limite da 1ª loja contra todas as lojas) | `TDashFinParty:kpiValue`, `static creditScope`, `u_consolidateStores` | Para descontar pedidos em carteira do disponível, some `A1_SALPEDL` (ou a carteira da SC6) em `kpiValue` | Cartão "Crédito disponível" |
 | Posição: recebido/pago = movimento bancário do código, estorno (`ES`) abate | `TDashFinPartyRepository:settled` | Para contar também baixas sem banco (compensação, `BA`), não use `cashWhere`: crie um `WHERE` próprio | Cartão e gráfico da posição |
 | Posição: junção das lojas (maior, mais antigo, soma, média ponderada) | `u_consolidateStores` | Mude a função e o teste `test_tdash_fin_party` | Histórico "Todas as lojas" |
+| Limite em alerta acima de 80% | `ALERT_USAGE` em `tdash.fin.credit.rules.tlpp` | Mude a constante, o teste `test_tdash_fin_credit` e a ajuda `fin.md` do app | Cartão, lista e texto da situação |
+| Pedido em carteira = não entregue, com TES que gera duplicata, sem devolução nem beneficiamento, a preço do pedido | `orderFrom` e `pendingOrders` (`tdash.fin.credit.repository.tlpp`) | Para contar só pedidos liberados, filtre por `C6_QTDEMP` | Exposição, uso do limite, concentração |
+| Motivo do bloqueio (`C9_BLCRED`) | `u_creditBlockLabel` | Acrescente o código e o texto. Código sem texto aparece como "Bloqueio XX" | Composição e lista de pedidos parados |
+| Cobertura: consome do título mais antigo para o mais novo; vencida vale zero; aviso em até 15 dias; vencendo em 60 dias | `u_coverTitles`, `u_isCovered` e as constantes `NOTICE_WINDOW` e `EXPIRING_DAYS` em `tdash.fin.credit.api.tlpp` | Ajuste conforme a apólice e o teste `test_tdash_fin_credit` | Todos os `fin.cover_*` |
 
 ## Faturamento — `FAT`
 
@@ -188,7 +193,9 @@ Fontes: `src/gpe/tdash.gpe.api.tlpp`, `tdash.gpe.repository.tlpp`, `tdash.gpe.ru
 | `MV_TDROTEX` | `ADI,131,AUT` | RH | Roteiros fora da folha |
 | `MV_TDRTCURL` | API pública de testes da Receita (`https://piloto-cbs.tributos.gov.br/servico/calculadora-consumo/api/calculadora`) | Fiscal (conferência) | Endereço da calculadora da reforma. Para notas de 2026, prefira a calculadora instalada na rede do cliente: a pública usa alíquota de referência própria nesse ano |
 | `MV_TPHR` (padrão do Protheus) | `C` | Produção | Formato do tempo da SH6 quando o apontamento não tem `H6_TIPOTEM` |
-| `MV_CREDCLI` (padrão do Protheus) | `L` | Financeiro (posição) | Limite de crédito por loja (`L`) ou por cliente (`C`) |
+| `MV_CREDCLI` (padrão do Protheus) | `L` | Financeiro (posição e crédito) | Limite de crédito por loja (`L`) ou por cliente (`C`) |
+| `MV_TDCOBVL`, `MV_TDCOBDT`, `MV_TDCOBPC` | vazios | Financeiro (crédito) | Campos da SA1 com o valor, o vencimento e o percentual da cobertura. Sem o primeiro, a cobertura fica desligada |
+| `MV_TDCOBAV` | 0 | Financeiro (crédito) | Dias após o vencimento para avisar a seguradora; 0 desliga o aviso |
 | Variáveis do Financeiro (`MVABATIM`, `MVPROVIS`, `MVRECANT`, `MVPAGANT`, `MV_CRNEG`, `MV_CPNEG`) | do ambiente | Financeiro | Tipos de título que não são dívida |
 
 Escolhas feitas pelo usuário no app (por servidor e empresa): visão gerencial da DRE e do Balanço, verbas de hora

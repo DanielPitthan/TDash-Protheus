@@ -135,7 +135,8 @@ paths:
       description: |
         Um id fora do catálogo do módulo faz a chamada inteira responder 404.
         gpe.overtime, gpe.overtime_hours e gpe.overtime_anomalies exigem overtimeCodes (sem eles, 422).
-        Os ids *_anomalies e fat.quiet_customers são posição de hoje: ignoram o período e a comparação.
+        fin.cover_* dependem de MV_TDCOBVL: sem ele, saem da resposta (404 se nenhum id pedido existir); com campo inválido, 422.
+        fin.credit_*, fin.cover_*, *_anomalies e fat.quiet_customers são posição de hoje: ignoram o período e a comparação.
       parameters:
         - $ref: '#/components/parameters/Module'
         - $ref: '#/components/parameters/TenantId'
@@ -222,7 +223,8 @@ paths:
           in: query
           description: |
             Quebra, quando o indicador tem mais de uma: est.stock_value (local, type, group),
-            gpe.headcount (cc, role), gpe.demographics (age, tenure, sex)
+            gpe.headcount (cc, role), gpe.demographics (age, tenure, sex),
+            fin.credit_concentration (customer, root), fin.cover_aging (uncovered, covered)
           schema: { type: string }
         - $ref: '#/components/parameters/View'
         - $ref: '#/components/parameters/Compare'
